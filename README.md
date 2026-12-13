@@ -10,7 +10,7 @@ A World of Warcraft style mouse camera for **Neverwinter Nights: Enhanced Editio
 | Mouse button 4 (back side button) | autorun on / off; the forward or back key stops it (more buttons or keys, e.g. Num Lock: `AutoRun` in the ini) |
 | Strafe key alone | run sideways at full speed (the hero turns that way, the camera stays) |
 | Click without moving | exactly what the game always did: move / attack / use, radial menu |
-| Wheel | zoom (the game's own) |
+| Wheel | zoom; zoom in all the way for **first person** (the hero is hidden), zoom out to come back |
 
 Clicks on the interface (panels, quickbar, radial menu, spell targeting, dragging items) are never
 touched. While the camera turns, the pointer is hidden and comes back where it was. Works on its own
@@ -54,7 +54,7 @@ button works exactly as before), `BothButtonsRun`, `AutoRun` (buttons / keys tha
 instead of the slow side step), `ForwardKey` (the key bound to "move forward" in the game, default W).
 `[Camera]`: `FollowBehind` (0, the default = the camera never swings behind the hero by itself, like
 WoW's "Never" following style; the turn keys still turn it with the hero. 1 = the game's own Driving
-swing). `MaxPitch` (default 170) lets the camera go below the hero's head and look up, as in WoW; it comes in closer so it stays above the ground (89 = the game's own limit). It can also change the zoom limits; the log shows the game's own values when you
+swing). `FirstPerson=0` stops zooming in from going to first person. `MaxPitch` (default 170) lets the camera go below the hero's head and look up, as in WoW; it comes in closer so it stays above the ground (89 = the game's own limit). It can also change the zoom limits; the log shows the game's own values when you
 enter an area. `[CameraMode]`: `ReplaceDrivingMode=0` makes the mouse camera work in every camera
 mode; `Name` is what the Driving entry is called.
 
@@ -97,6 +97,9 @@ Needs `mingw-w64-gcc` (`x86_64-w64-mingw32-g++`) and Python 3.
   (6 / 0x1c) while standing. While walking, the keyboard-drive update sends the new orientation
   ("send now" flag).
 
+* First person: the camera's one-shot zoom input (`+0x4c`) shows a zoom in at the closest distance;
+  the distance then drops to almost 0, so the camera sits at the point it looks at above the hero.
+  `Gob::Render` skips the hero's model while it is there.
 * A lone strafe key: the keyboard-drive update (hooked at its one call site) sees "forward" with the
   hero facing sideways from the camera, so it runs instead of side-stepping.
 * The camera mode: `camera.mode` is read from the game's config (2 = Driving), and the Driving

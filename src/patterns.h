@@ -54,6 +54,10 @@
 //   distance clamp: movss xmm0,[rsi+0x84] (max) ... movss xmm1,[rsi+0x80] (min)
 #define PAT_CAM_DIST_LIM  "F3 0F 10 ?? 84 00 00 00"
 #define PAT_CAM_DIST_MIN  "F3 0F 10 ?? 80 00 00 00"
+//   zoom (wheel): mulss xmm0,[rsi+0x4c] (one-shot zoom input, zeroed after use) ; mulss xmm0,[rip+..]
+//   ... the distance is multiplied by the result: mulss xmm1,[rsi+0x48] ; movss [rsi+0x48],xmm1
+#define PAT_CAM_ZOOM      "F3 0F 59 ?? 4C F3 0F 59 05"
+#define PAT_CAM_DIST_ZOOM "F3 0F 59 ?? 48 F3 0F 11 ?? 48"
 #define CAM_SEARCH_RANGE  0x400
 
 // in UpdateDriveMode: movsd xmm0,[rdi+0x44] (creature orientation), strafe keys 0x1c8 / 0x1cc

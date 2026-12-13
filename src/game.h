@@ -22,6 +22,8 @@ extern void* p_CameraFollowControl;   // CAurBehaviorCameraFollow::Control
 extern void* p_HandleLMouseDown;      // CGuiMan::HandleLMouseDown
 extern void* p_HandleRMouseDown;      // CGuiMan::HandleRMouseDown
 extern float (*VectorYaw)(const Vec3*);    // Yaw(Vector): degrees, same convention as the camera yaw
+extern void* p_GobRender;             // Gob::Render (draws a model; the hero's is skipped in first person)
+extern bool ZoomKnown;                // the camera's zoom input is where the mod expects it (first person)
 extern void* p_GetEvents;             // CExoInput::GetEvents: this frame's input events (0x28 each, [0] = value)
 constexpr size_t InputEvent_Size = 0x28;
 
@@ -47,6 +49,7 @@ constexpr size_t Cam_Distance = 0x48, Cam_Yaw = 0x54, Cam_Pitch = 0x5c;
 constexpr size_t Cam_YawLimited = 0x64, Cam_YawMin = 0x68, Cam_YawMax = 0x6c;
 constexpr size_t Cam_PitchLimited = 0x70, Cam_PitchMin = 0x74, Cam_PitchMax = 0x78;
 constexpr size_t Cam_DistLimited = 0x7c, Cam_DistMin = 0x80, Cam_DistMax = 0x84;
+constexpr size_t Cam_Zoom = 0x4c;                              // wheel zoom, used once: distance *= f(zoom)
 constexpr size_t Cam_YawVel = 0x58;                            // per second; Driving mode uses it to swing behind the hero
 constexpr size_t Cam_YawAdd = 0x88, Cam_PitchAdd = 0x8c;     // added once on the next Control()
 constexpr size_t vAur_GetPosition = 0xc0;                      // Vector* (this, Vector* out)

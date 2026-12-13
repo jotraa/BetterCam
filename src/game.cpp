@@ -16,6 +16,8 @@ void* p_CameraFollowControl = nullptr;
 void* p_HandleLMouseDown = nullptr;
 void* p_HandleRMouseDown = nullptr;
 void* p_GetEvents = nullptr;
+void* p_GobRender = nullptr;
+bool ZoomKnown = false;
 float (*VectorYaw)(const Vec3*) = nullptr;
 void* (*GetPlayerCreature)(void*) = nullptr;
 void (*SendFacing)(void*, const float*) = nullptr;
@@ -90,6 +92,7 @@ bool Init() {
     p_HandleRMouseDown = Scan::Export("?HandleRMouseDown@CGuiMan@@QEAAHXZ");
     p_GetEvents = Scan::Export("?GetEvents@CExoInput@@QEAAPEAUCExoInputEvent@@AEAHHH@Z");
     VectorYaw = (float (*)(const Vec3*))Scan::Export("?Yaw@@YAMAEBVVector@@@Z");   // optional
+    p_GobRender = Scan::Export("?Render@Gob@@UEAAX_N@Z");                        // optional (first person)
     struct { const void* p; const char* n; } need[] = {
         {(void*)SDL_SetRelativeMouseMode, "SDL_SetRelativeMouseMode"}, {(void*)SDL_WarpMouseInWindow, "SDL_WarpMouseInWindow"},
         {(void*)SDL_GetWindowFromID, "SDL_GetWindowFromID"}, {p_SDL_PollEvent_slot, "SDL_PollEvent (dynapi slot)"},
@@ -111,6 +114,8 @@ bool Init() {
         Log("camera layout changed in this game build - BetterCamera disabled");
         return false;
     }
+    ZoomKnown = Has(PAT_CAM_ZOOM, c, ch, "camera zoom input") && Has(PAT_CAM_DIST_ZOOM, c, ch, "camera zoom distance");
+    if (!ZoomKnown) Log("first person is not available in this build");
     if (!InitHeroTurn()) Log("hero turning with the right button is not available in this build (camera still works)");
     return true;
 }

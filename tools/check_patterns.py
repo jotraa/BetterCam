@@ -77,7 +77,7 @@ def main():
                  '??$Get@_J@CExoConfig@@QEAA_JAEBV?$basic_string@DU?$char_traits@D@std@@V?$allocator@D@2@@std@@_N@Z',
                  '?SetOverride@CTlkTable@@QEAAXIAEBVCExoString@@@Z', '?OpenFile@CTlkTable@@QEAAHVCExoString@@@Z',
                  '?Reload@CTlkTable@@QEAAHXZ', '?ClearOverrides@CTlkTable@@QEAAXXZ',
-                 '?g_pAppManager@@3PEAVCAppManager@@EA', '?Yaw@@YAMAEBVVector@@@Z']:
+                 '?g_pAppManager@@3PEAVCAppManager@@EA', '?Yaw@@YAMAEBVVector@@@Z', '?Render@Gob@@UEAAX_N@Z']:
         report(name in exports, 'export %s %s' % (name, hex(base + exports[name]) if name in exports else ''))
     # SDL dynapi stub: rex.W jmp [rip+rel32]
     st = exports.get('SDL_PollEvent', 0)
@@ -111,7 +111,8 @@ def main():
     if c:
         hi = c + P['CAM_SEARCH_RANGE']
         for k in ['PAT_CAM_YAW_ADD', 'PAT_CAM_PITCH_ADD', 'PAT_CAM_YAW_ST', 'PAT_CAM_PITCH_ST', 'PAT_CAM_GETPOS',
-                  'PAT_CAM_TARGET', 'PAT_CAM_YAWVEL', 'PAT_CAM_PITCH_LIM', 'PAT_CAM_DIST_LIM', 'PAT_CAM_DIST_MIN']:
+                  'PAT_CAM_TARGET', 'PAT_CAM_YAWVEL', 'PAT_CAM_PITCH_LIM', 'PAT_CAM_DIST_LIM', 'PAT_CAM_DIST_MIN',
+                  'PAT_CAM_ZOOM', 'PAT_CAM_DIST_ZOOM']:
             report(find(img, P[k], c, hi), 'camera %s' % k)
     print('ALL OK' if ok else 'SOME CHECKS FAILED')
     sys.exit(0 if ok else 1)

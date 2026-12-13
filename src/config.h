@@ -23,6 +23,7 @@ struct Config {
     int autoRunCount = 0;
     // [Camera] limits (NAN = keep the game's own)
     float minPitch, maxPitch, minZoom, maxZoom;
+    bool firstPerson = true;       // zooming in past the closest distance goes to first person (WoW)
     bool followBehind = false;     // the game's Driving swing: the camera turns to behind the hero (WoW "Always")
     bool logCamera = true;
     bool logDrive = false;         // [Debug] LogDrive: log the movement keys and the strafe decision         // log the camera's own limits once (for tuning the values above)

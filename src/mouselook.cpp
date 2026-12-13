@@ -16,6 +16,8 @@
 //    exactly what it would have done.
 //  * CAurBehaviorCameraFollow::Control is the game camera's per-frame update; mouse movement is
 //    added to its one-shot yaw / pitch inputs, and the camera's look direction is read back.
+//  * Zooming in past the closest distance goes to first person: the distance drops to almost 0 (the camera
+//    sits at the point it looks at, above the hero's head) and Gob::Render skips the hero's model.
 //  * The hero is turned the way the game turns it in place (wanted facing + facing message) or,
 //    while walking, through the keyboard-drive update (orientation + "send now").
 #include "mouselook.h"
@@ -63,6 +65,12 @@ struct State {
     float wantDist = 0, wroteDist = 0, gameDistMin = NAN;
     float camDzPerDist = 0, camTargetZ = 0, groundZ = 0; bool camValid = false;        // the hero's yaw at the last camera update (FollowBehind=0)
     double lastControl = -10;   // last camera update (= we are in the game world)
+    // first person: the camera at the hero's head, the hero's model (the camera target) not drawn
+    bool firstPerson = false;
+    void* volatile hideGob = nullptr;   // the model Gob::Render skips (only compared, never used)
+    volatile int hideHits = 0;          // how often it was skipped (logged once, to see that it works)
+    double fpSince = 0; bool fpReported = false;
+    float yawToHeading = 0; bool yawKnown = false;   // the camera yaw -> the heading it looks along
     float fwdX = 0, fwdY = 1; double fwdTime = -10;
     // forward key
     bool runActive = false, realRunHeld = false;
@@ -95,6 +103,7 @@ bool Pop(SDL_Event* e) {
 }
 
 int (*o_PollEvent)(SDL_Event*) = nullptr;
+void (*o_GobRender)(void*, bool) = nullptr;
 int (*o_Control)(void*, float) = nullptr;
 int (*o_HandleLMouseDown)(void*, int) = nullptr;
 int (*o_HandleRMouseDown)(void*) = nullptr;
@@ -597,6 +606,22 @@ void FollowTurnKeys(void* cam) {
     S.heroYaw = yaw;
 }
 
+// the hero's model is not drawn in first person (nor what Gob::Render draws for it: attached items)
+void hk_GobRender(void* gob, bool b) {
+    if (gob && gob == S.hideGob) { S.hideHits = S.hideHits + 1; return; }
+    o_GobRender(gob, b);
+}
+
+constexpr float kFirstPersonDist = 0.05f;   // the camera's distance in first person (0 would have no "behind")
+
+void SetFirstPerson(bool on, const char* why) {
+    if (S.firstPerson == on) return;
+    S.firstPerson = on;
+    S.hideGob = nullptr;
+    S.fpSince = Now(); S.fpReported = false; S.hideHits = 0;
+    Log("first person %s (%s)", on ? "on" : "off", why);
+}
+
 int hk_Control(void* cam, float dt) {
     void* target = F<void*>(cam, G::Cam_Target);
     void* obj = F<void*>(cam, G::Cam_Object);
@@ -605,9 +630,18 @@ int hk_Control(void* cam, float dt) {
     S.lastControl = Now();
     if (cam != S.mainCam) {
         S.mainCam = cam;
+        SetFirstPerson(false, "new camera");
         if (g_cfg.logCamera) LogCamera(cam);
     }
-    if (!Active()) { S.yawAcc = S.pitchAcc = 0; return o_Control(cam, dt); }   // another camera mode: the game's own
+    if (!Active()) {   // another camera mode: the game's own
+        S.yawAcc = S.pitchAcc = 0;
+        if (S.firstPerson) {   // leave first person at the closest distance the game allows
+            SetFirstPerson(false, "camera mode changed");
+            F<float>(cam, G::Cam_Distance) = std::isnan(S.gameDistMin) ? 1.0f : S.gameDistMin;
+            if (!std::isnan(S.gameDistMin)) F<float>(cam, G::Cam_DistMin) = S.gameDistMin;
+        }
+        return o_Control(cam, dt);
+    }
     if (!std::isnan(g_cfg.minPitch)) F<float>(cam, G::Cam_PitchMin) = g_cfg.minPitch;
     if (!std::isnan(g_cfg.maxPitch)) F<float>(cam, G::Cam_PitchMax) = g_cfg.maxPitch;
     if (!std::isnan(g_cfg.minZoom)) F<float>(cam, G::Cam_DistMin) = g_cfg.minZoom;
@@ -624,10 +658,16 @@ int hk_Control(void* cam, float dt) {
     // Below the hero's head the camera would go under the ground: bring it in so it stays above the
     // ground under the hero, using how high the camera sat per unit of distance in the last frame.
     float d = F<float>(cam, G::Cam_Distance);
-    if (S.wroteDist == 0 || fabsf(d - S.wroteDist) > 1e-4f) S.wantDist = d;   // the game or the player changed it
+    if (S.wroteDist == 0 || fabsf(d - S.wroteDist) > 1e-4f) {   // the game or the player changed it
+        S.wantDist = d;
+        SetFirstPerson(false, "the game moved the camera");
+    }
     if (std::isnan(S.gameDistMin)) S.gameDistMin = F<float>(cam, G::Cam_DistMin);
-    float dist = S.wantDist;
     float minD = std::isnan(g_cfg.minZoom) ? S.gameDistMin : g_cfg.minZoom;
+    bool fpAllowed = g_cfg.firstPerson && G::ZoomKnown;
+    if (S.firstPerson && !fpAllowed) SetFirstPerson(false, "off");
+    if (S.firstPerson) S.wantDist = kFirstPersonDist;
+    float dist = S.wantDist;
     // only once the player has turned the camera past level (the game's own range is left alone)
     float pitchNow = F<float>(cam, G::Cam_Pitch) + S.pitchAcc;
     if (S.camValid && pitchNow > 90.0f && S.camDzPerDist < -0.01f) {
@@ -638,10 +678,21 @@ int hk_Control(void* cam, float dt) {
         if (dmax < dist) dist = dmax;
     }
     F<float>(cam, G::Cam_DistMin) = dist < minD ? dist : minD;              // let the clamp go below the zoom limit
+    // at the closest distance, a zoom in this frame may go past it: that is the step into first person
+    bool tryFirstPerson = fpAllowed && !S.firstPerson && F<float>(cam, G::Cam_Zoom) != 0 && S.wantDist <= minD * 1.001f;
+    if (tryFirstPerson) F<float>(cam, G::Cam_DistMin) = kFirstPersonDist;
     F<float>(cam, G::Cam_Distance) = dist;
     int r = o_Control(cam, dt);
     float after = F<float>(cam, G::Cam_Distance);
-    if (fabsf(after - dist) > 1e-4f && dist > 0) {                           // the wheel zoomed: scale what the player wants
+    if (S.firstPerson) {
+        if (after > dist * 1.001f) {                                           // zoomed out: back to the closest distance
+            SetFirstPerson(false, "zoomed out");
+            S.wantDist = minD;
+        }
+    } else if (tryFirstPerson && after < dist * 0.999f) {
+        SetFirstPerson(true, "zoomed in");
+        S.wantDist = kFirstPersonDist;
+    } else if (fabsf(after - dist) > 1e-4f && dist > 0) {                    // the wheel zoomed: scale what the player wants
         S.wantDist *= after / dist;
         float mx = F<float>(cam, G::Cam_DistMax);
         if (S.wantDist > mx) S.wantDist = mx;
@@ -654,7 +705,26 @@ int hk_Control(void* cam, float dt) {
     Vec3* c = ((GetPos)((*(void***)obj)[G::vAur_GetPosition / 8]))(obj, &cp);
     Vec3* t = ((GetPos)((*(void***)target)[G::vAur_GetPosition / 8]))(target, &tp);
     float dx = t->x - c->x, dy = t->y - c->y, l = sqrtf(dx * dx + dy * dy);
-    if (l > 0.01f) { S.fwdX = dx / l; S.fwdY = dy / l; S.fwdTime = S.lastControl; }
+    float camYaw = F<float>(cam, G::Cam_Yaw);
+    if (l > 0.3f && G::VectorYaw) {
+        // remember how the camera yaw maps to the heading it looks along: in first person the camera sits
+        // (almost) on top of what it follows, so that heading has to come from the yaw
+        Vec3 f = {dx / l, dy / l, 0.0f};
+        S.yawToHeading = G::VectorYaw(&f) - camYaw;
+        S.yawKnown = true;
+    }
+    if (S.firstPerson && S.yawKnown) {
+        // Yaw(Vector) is atan2(-x, y) in degrees: back to a direction
+        float a = (camYaw + S.yawToHeading) * 0.017453293f;
+        S.fwdX = -sinf(a); S.fwdY = cosf(a); S.fwdTime = S.lastControl;
+    } else if (l > 0.01f) { S.fwdX = dx / l; S.fwdY = dy / l; S.fwdTime = S.lastControl; }
+    // first person: hide the model of what the camera follows (the hero)
+    S.hideGob = S.firstPerson && o_GobRender ? target : nullptr;
+    if (S.firstPerson && !S.fpReported && Now() - S.fpSince > 1.0) {
+        S.fpReported = true;
+        if (!o_GobRender) Log("first person: Gob::Render not hooked, the hero stays visible");
+        else Log(S.hideHits ? "first person: the hero's model is hidden" : "first person: the hero's model was not seen being drawn (target %p)", target);
+    }
     float cd = sqrtf(dx * dx + dy * dy + (c->z - t->z) * (c->z - t->z));
     S.camValid = false;
     if (cd > 0.05f) {
@@ -728,6 +798,9 @@ bool MouseLook_Install() {
         return false;
     }
     HookDriveCallSite();
+    if (G::p_GobRender && G::ZoomKnown && g_cfg.firstPerson &&
+        !Hook(G::p_GobRender, (void*)hk_GobRender, (void**)&o_GobRender, "Gob::Render"))
+        o_GobRender = nullptr;   // first person still works, with the hero drawn
     // SDL_PollEvent is hooked on the first camera update (see InstallPollHook)
     return true;
 }
