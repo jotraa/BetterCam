@@ -1,0 +1,23 @@
+#pragma once
+struct Config {
+    bool enabled = true;
+    // [Mouse]
+    float sensitivity = 0.25f;     // degrees of camera turn per mouse count
+    float pitchSensitivity = 0.0f; // 0 = same as sensitivity
+    bool invertX = false, invertY = false;
+    int dragThreshold = 4;         // pixels the mouse must move with a button held before it turns the camera
+    bool rightTurnsHero = true;    // RMB drag: the hero faces where the camera looks (WoW mouselook)
+    bool leftOrbit = true;         // LMB drag: orbit the camera around the hero
+    bool bothRun = true;           // LMB + RMB: run forward
+    bool smoothStrafe = true;      // a lone strafe key runs sideways (hero faces that way) instead of the slow side step
+    int runScancode = 26;          // SDL scancode of the game's "move forward" key (26 = W)
+    int runKeycode = 'w';
+    // [Camera] limits (NAN = keep the game's own)
+    float minPitch, maxPitch, minZoom, maxZoom;
+    bool logCamera = true;         // log the camera's own limits once (for tuning the values above)
+    // [CameraMode]
+    bool onlyInDrivingMode = true; // the mouse camera is the game's Driving camera mode (renamed below)
+    char modeName[64] = "Modern (WoW) Camera";
+};
+extern Config g_cfg;
+void Config_Load(const char* ini);

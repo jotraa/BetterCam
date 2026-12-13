@@ -1,0 +1,90 @@
+# BetterCamera
+
+A World of Warcraft style mouse camera for **Neverwinter Nights: Enhanced Edition** (Windows / Proton, 64-bit).
+
+| Mouse | What it does |
+|---|---|
+| Right button held + move | camera follows the mouse, **the hero turns to face where the camera looks** |
+| Left button held + move | camera orbits the hero; the hero keeps its facing |
+| Both buttons held | run forward (steer with the mouse) |
+| Strafe key alone | run sideways at full speed (the hero turns that way, the camera stays) |
+| Click without moving | exactly what the game always did: move / attack / use, radial menu |
+| Wheel | zoom (the game's own) |
+
+Clicks on the interface (panels, quickbar, radial menu, spell targeting, dragging items) are never
+touched. While the camera turns, the pointer is hidden and comes back where it was. Works on its own
+or next to other mods (NWNPad included).
+
+The mouse camera is a camera mode: it replaces the game's **Driving Camera Mode** entry, shown as
+**Modern (WoW) Camera** in Options > Camera Mode. Pick it there; the other modes stay as they were.
+
+## Install
+
+1. Copy `winmm.dll` and `BetterCamera.ini` into `Neverwinter Nights - Enhanced Edition\bin\win32`
+   (next to `nwmain.exe`).
+2. **Linux / Proton / Heroic / Steam Play only:** let Wine load it with the launch option or
+   environment variable `WINEDLLOVERRIDES="winmm=n,b"`. With NWNPad too:
+   `WINEDLLOVERRIDES="winmm,version=n,b"`.
+3. Start the game. `bin\win32\BetterCamera.log` says what was found and hooked.
+
+To uninstall, delete the two files.
+
+## Settings (`BetterCamera.ini`)
+
+`Sensitivity`, `PitchSensitivity`, `InvertX` / `InvertY`, `DragThreshold` (how far the mouse moves
+before a click becomes a camera drag), `RightButtonTurnsHero`, `LeftButtonOrbits` (0 = the left
+button works exactly as before), `BothButtonsRun`, `SmoothStrafe` (a lone strafe key runs sideways
+instead of the slow side step), `ForwardKey` (the key bound to "move forward" in the game, default W).
+`[Camera]` can widen the game's pitch and zoom limits; the log shows the game's own values when you
+enter an area. `[CameraMode]`: `ReplaceDrivingMode=0` makes the mouse camera work in every camera
+mode; `Name` is what the Driving entry is called.
+
+## Game updates
+
+BetterCamera has no hard-coded addresses. It finds what it needs when the game starts:
+
+* by **name** from `nwmain.exe`'s export table: SDL2 (input), the Aurora camera
+  (`CAurBehaviorCameraFollow::Control`), the interface's mouse handlers (`CGuiMan::HandleL/RMouseDown`)
+  and `g_pAppManager`;
+* by **byte pattern** (`src/patterns.h`) for the three client internals that are not exported
+  (the player creature, the facing message, the hero's orientation). The patterns wildcard what
+  moves between builds and keep the structure offsets literal, so a build that changes an offset
+  makes the pattern miss and switches that feature off (logged) instead of writing to the wrong
+  place.
+
+If an update breaks the hero turning, the camera keeps working. If it breaks the camera, the mod does
+nothing at all. To check a new game build without starting it:
+
+    make check GAMEEXE="/path/to/bin/win32/nwmain.exe"
+
+## Build
+
+Needs `mingw-w64-gcc` (`x86_64-w64-mingw32-g++`) and Python 3.
+
+    make            # build/winmm.dll
+    make release    # build/BetterCamera.zip
+
+## How it works
+
+* `SDL_PollEvent` (the game's event pump) is hooked through SDL2's dynapi table: mouse buttons,
+  motion and the forward key are watched. While the camera turns, motion is kept from the game and
+  SDL relative mouse mode hides and frees the pointer.
+* `CGuiMan::HandleL/RMouseDown` is the game asking its interface "is this click yours?" before it acts
+  on the world. A world click is held back while the button is down. If the button comes up without
+  a drag, the press is replayed, so the game does exactly what it would have done.
+* `CAurBehaviorCameraFollow::Control` (the camera's per-frame update) gets the mouse movement in its
+  one-shot yaw / pitch inputs (`+0x88` / `+0x8c`). The camera's look direction is read back from it.
+* The hero turns the way the game's turn keys turn it: the wanted facing plus the facing message
+  (6 / 0x1c) while standing. While walking, the keyboard-drive update sends the new orientation
+  ("send now" flag).
+
+* A lone strafe key: the keyboard-drive update (hooked at its one call site) sees "forward" with the
+  hero facing sideways from the camera, so it runs instead of side-stepping.
+* The camera mode: `camera.mode` is read from the game's config (2 = Driving), and the Driving
+  entry's name in the talk table is overridden.
+
+No game files are included; you need your own copy of the game.
+
+## License
+
+MIT (see `LICENSE`). Third-party: MinHook (BSD 2-clause, `third_party/minhook/LICENSE.txt`).
