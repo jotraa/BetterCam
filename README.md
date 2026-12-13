@@ -87,4 +87,6 @@ No game files are included; you need your own copy of the game.
 
 ## License
 
-MIT (see `LICENSE`). Third-party: MinHook (BSD 2-clause, `third_party/minhook/LICENSE.txt`).
+BetterCamera: MIT, see `LICENSE`.
+
+MinHook (https://github.com/TsudaKageyu/minhook): see `third_party/minhook/LICENSE.txt`.

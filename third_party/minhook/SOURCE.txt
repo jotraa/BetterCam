@@ -1,0 +1,7 @@
+MinHook - The Minimalistic API Hooking Library for x64/x86
+https://github.com/TsudaKageyu/minhook
+commit 6c159f4e551edaff1bc00b4dd267fa53bfabca74 (master; newer than release v1.3.4)
+
+Unmodified files from that commit. Only what the 64-bit build uses is kept: the 32-bit decoder
+(hde32), build projects, CMake files and the upstream README are left out.
+License: see LICENSE.txt.
