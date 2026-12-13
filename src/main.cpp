@@ -37,11 +37,22 @@ static void Init() {
     Log("ready");
 }
 
+// Only the first BetterCamera in a process (the game folder's winmm.dll) is the active one. A second copy,
+// e.g. a renamed one named in [Chain], loads while the first is still in Proxy_Load, so the claim has to be
+// made before that: the copy that claims first is the outer one.
+static bool ClaimOnce() {
+    char name[64];
+    snprintf(name, sizeof name, "Local\\BetterCamera-%lu", GetCurrentProcessId());
+    CreateMutexA(nullptr, FALSE, name);   // kept for the life of the process
+    return GetLastError() != ERROR_ALREADY_EXISTS;
+}
+
 BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID) {
     if (reason == DLL_PROCESS_ATTACH) {
         DisableThreadLibraryCalls(h);
-        Proxy_Load();
-        Init();
+        bool active = ClaimOnce();
+        Proxy_Load();                     // every copy forwards winmm calls
+        if (active) Init();
     }
     return TRUE;
 }

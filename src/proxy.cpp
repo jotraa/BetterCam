@@ -7,6 +7,7 @@
 // Load= names more DLLs to load (mods that use winmm.dll only as a way into the game).
 #include <windows.h>
 #include <cstdarg>
+#include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include "log.h"
@@ -15,11 +16,12 @@ extern "C" void* g_winmm[];
 extern "C" const char* const g_winmm_names[];
 
 // Proxy_Load runs before the log is open: what happened is kept here and written by Proxy_LogChain.
-static char g_notes[8][300];
-static int g_noteCount;
+static const int kMaxNotes = 16;
+static char g_notes[kMaxNotes][300];
+static int g_noteCount, g_notesDropped;
 static void Note(const char* fmt, ...) __attribute__((format(printf, 1, 2)));
 static void Note(const char* fmt, ...) {
-    if (g_noteCount >= 8) return;
+    if (g_noteCount >= kMaxNotes) { g_notesDropped++; return; }
     va_list ap;
     va_start(ap, fmt);
     vsnprintf(g_notes[g_noteCount++], sizeof g_notes[0], fmt, ap);
@@ -39,21 +41,61 @@ static bool InModule(HMODULE m, const void* p) {
     return (const BYTE*)p >= base && (const BYTE*)p < base + nt->OptionalHeader.SizeOfImage;
 }
 
-// A DLL that imports "winmm.dll" by name gets BetterCamera itself (the game folder's winmm.dll is the one
-// already loaded), so forwarding to it would loop forever.
+// A DLL that imports "winmm.dll" by name (normally or delay-loaded) gets BetterCamera itself: the game
+// folder's winmm.dll is the one already loaded. Forwarding to it would loop forever.
 static bool ImportsWinmm(HMODULE m) {
     auto base = (const BYTE*)m;
     auto nt = (const IMAGE_NT_HEADERS*)(base + ((const IMAGE_DOS_HEADER*)base)->e_lfanew);
-    auto& dir = nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT];
-    if (!dir.VirtualAddress) return false;
-    for (auto d = (const IMAGE_IMPORT_DESCRIPTOR*)(base + dir.VirtualAddress); d->Name; d++)
-        if (!_stricmp((const char*)(base + d->Name), "winmm.dll")) return true;
+    auto& imp = nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT];
+    if (imp.VirtualAddress)
+        for (auto d = (const IMAGE_IMPORT_DESCRIPTOR*)(base + imp.VirtualAddress); d->Name; d++)
+            if (!_stricmp((const char*)(base + d->Name), "winmm.dll")) return true;
+    // delay-load descriptors: { Attributes, DllNameRVA, ... 8 DWORDs }; bit 0 of Attributes clear = old
+    // style, where the name is a virtual address instead of an RVA
+    auto& dly = nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_DELAY_IMPORT];
+    if (dly.VirtualAddress)
+        for (auto d = (const DWORD*)(base + dly.VirtualAddress); d[1]; d += 8) {
+            ULONGLONG name = d[1];
+            if (!(d[0] & 1)) name -= nt->OptionalHeader.ImageBase;
+            if (name < nt->OptionalHeader.SizeOfImage && !_stricmp((const char*)(base + name), "winmm.dll")) return true;
+        }
     return false;
 }
 
-// "name.dll" = next to BetterCamera; "C:\..." or "\\..." = as written
+static bool Readable(const void* p, size_t n) {
+    MEMORY_BASIC_INFORMATION mbi;
+    if (!p || !VirtualQuery(p, &mbi, sizeof mbi) || mbi.State != MEM_COMMIT) return false;
+    if (mbi.Protect & (PAGE_NOACCESS | PAGE_GUARD)) return false;
+    return (const BYTE*)p + n <= (const BYTE*)mbi.BaseAddress + mbi.RegionSize;
+}
+
+// Follows the plain jumps a proxy export is usually made of (jmp [rip+x], jmp rel, mov rax,[rip+x] / imm64 +
+// jmp rax). True if they lead back into BetterCamera: the DLL found winmm.dll by name at run time and got
+// BetterCamera, so forwarding to it would loop forever. Exports that do more than jump are not followed.
+static bool JumpsInto(HMODULE self, const void* p) {
+    for (int hop = 0; hop < 8 && p; hop++) {
+        if (InModule(self, p)) return true;
+        auto b = (const BYTE*)p;
+        if (!Readable(b, 12)) return false;
+        const void* const* slot = nullptr;
+        if (b[0] == 0xFF && b[1] == 0x25) slot = (const void* const*)(b + 6 + *(const int32_t*)(b + 2));
+        else if (b[0] == 0x48 && b[1] == 0xFF && b[2] == 0x25) slot = (const void* const*)(b + 7 + *(const int32_t*)(b + 3));
+        else if (b[0] == 0xE9) { p = b + 5 + *(const int32_t*)(b + 1); continue; }
+        else if (b[0] == 0xEB) { p = b + 2 + (int8_t)b[1]; continue; }
+        else if (b[0] == 0x48 && b[1] == 0xB8 && b[10] == 0xFF && b[11] == 0xE0) { p = *(const void* const*)(b + 2); continue; }
+        else if (b[0] == 0x48 && b[1] == 0x8B && b[2] == 0x05 && b[7] == 0xFF && b[8] == 0xE0)
+            slot = (const void* const*)(b + 7 + *(const int32_t*)(b + 3));
+        else return false;
+        if (!Readable(slot, sizeof *slot)) return false;
+        p = *slot;
+    }
+    return false;
+}
+
+// "name.dll" or "sub\name.dll" = next to BetterCamera; "C:\...", "\..." or "\\server\..." = as written
 static void Resolve(const char* dir, const char* name, char* out, size_t n) {
-    if (strchr(name, ':') || (name[0] == '\\' && name[1] == '\\')) snprintf(out, n, "%s", name);
+    bool absolute = (name[0] && name[1] == ':') || name[0] == '\\' || name[0] == '/';
+    if (absolute) snprintf(out, n, "%s", name);
     else snprintf(out, n, "%s\\%s", dir, name);
 }
 
@@ -90,18 +132,25 @@ void Proxy_Load() {
         else if (m == self || m == sys) Note("chain: Forward=%s is BetterCamera or the system winmm.dll - ignored", fwd);
         else if (ImportsWinmm(m)) Note("chain: Forward=%s imports winmm.dll by name and would call back into BetterCamera - loaded, but winmm calls go to Windows", fwd);
         else {
-            int used = 0, total = 0;
-            for (int i = 0; g_winmm_names[i]; i++, total++) {
-                void* p = (void*)GetProcAddress(m, g_winmm_names[i]);
-                if (p && !InModule(self, p)) { g_winmm[i] = p; used++; }
+            // all or nothing: one export that leads back here means the DLL got BetterCamera as its winmm.dll
+            static void* found[1024];
+            int used = 0, total = 0, loops = 0;
+            for (int i = 0; g_winmm_names[i] && i < 1024; i++, total++) {
+                found[i] = (void*)GetProcAddress(m, g_winmm_names[i]);
+                if (found[i] && JumpsInto(self, found[i])) { found[i] = nullptr; loops++; }
             }
-            Note("chain: Forward=%s loaded, %d of %d winmm exports go through it (the rest to Windows)", fwd, used, total);
+            if (loops)
+                Note("chain: Forward=%s found winmm.dll by name and would call back into BetterCamera (%d exports) - loaded, but winmm calls go to Windows", fwd, loops);
+            else {
+                for (int i = 0; i < total; i++) if (found[i]) { g_winmm[i] = found[i]; used++; }
+                Note("chain: Forward=%s loaded, %d of %d winmm exports go through it (the rest to Windows)", fwd, used, total);
+            }
         }
     }
 
     char list[1024] = {};
     GetPrivateProfileStringA("Chain", "Load", "", list, sizeof list, ini);
-    for (char* tok = strtok(list, ",;"); tok; tok = strtok(nullptr, ",;")) {
+    for (char* tok = strtok(list, ","); tok; tok = strtok(nullptr, ",")) {
         Trim(tok);
         if (!tok[0]) continue;
         Resolve(dir, tok, path, sizeof path);
@@ -114,4 +163,5 @@ void Proxy_Load() {
 
 void Proxy_LogChain() {
     for (int i = 0; i < g_noteCount; i++) Log("%s", g_notes[i]);
+    if (g_notesDropped) Log("chain: %d more notes not shown", g_notesDropped);
 }

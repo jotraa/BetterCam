@@ -40,8 +40,10 @@ in `bin\win32`, and name it in `BetterCamera.ini`:
 
 BetterCamera loads it and passes the game's winmm calls through it, so both mods work. `Load=` loads
 more mod DLLs (comma-separated) that only need to be loaded. `BetterCamera.log` says what was loaded.
-A mod that imports `winmm.dll` by name would call back into BetterCamera; it is still loaded, but the
-game's winmm calls then go straight to Windows.
+A mod that finds its winmm.dll by name instead of in the Windows system folder would get BetterCamera
+back and call it in a circle. BetterCamera checks for that (imports, delay-loaded imports, and exports
+that jump back into it): such a mod is still loaded, but the game's winmm calls go straight to Windows.
+An unusual mod that only looks up winmm by name later, while the game runs, can't be detected that way.
 
 ## Settings (`BetterCamera.ini`)
 
