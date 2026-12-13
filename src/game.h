@@ -13,6 +13,7 @@ namespace G {
 extern int (*SDL_SetRelativeMouseMode)(int);
 extern void (*SDL_WarpMouseInWindow)(SDL_Window*, int, int);
 extern SDL_Window* (*SDL_GetWindowFromID)(uint32_t);
+extern int (*SDL_IsTextInputActive)();   // a text box (chat) has the keyboard; may be null
 
 // exported game symbols
 extern void** g_pAppManager;          // CAppManager*; [0] = CClientExoApp*

@@ -66,6 +66,7 @@ struct State {
     float fwdX = 0, fwdY = 1; double fwdTime = -10;
     // forward key
     bool runActive = false, realRunHeld = false;
+    bool autoRun = false, backWasHeld = false;       // autorun toggled on (AutoRunButton): runs until toggled off, forward / back or leaving the world
     // hero turning
     float sentX = 0, sentY = 0; double lastSend = -10, lastDirty = -10; bool unsent = false;
     void* mainCam = nullptr;
@@ -172,7 +173,7 @@ void EndLook() {
 }
 
 void KeyEvent(bool down) {
-    if (g_cfg.logDrive) Log("mod: %s the forward key (both buttons run)", down ? "presses" : "releases");
+    if (g_cfg.logDrive) Log("mod: %s the forward key (autorun / both buttons run)", down ? "presses" : "releases");
     SDL_Event e = {};
     e.key.type = down ? SDL_KEYDOWN : SDL_KEYUP;
     e.key.timestamp = S.timestamp;
@@ -183,8 +184,31 @@ void KeyEvent(bool down) {
     Push(e);
 }
 
+void SetAutoRun(bool on, const char* why) {
+    if (S.autoRun == on) return;
+    S.autoRun = on;
+    Log("autorun %s (%s)", on ? "on" : "off", why);
+}
+
+// an AutoRun button / key: toggles on press (in the game world, Driving mode); the game sees neither the press
+// nor its release. Returns true when the event was used.
+bool AutoRunBind(bool mouse, int code, bool down, bool repeat) {
+    for (int k = 0; k < g_cfg.autoRunCount; k++) {
+        Bind& b = g_cfg.autoRun[k];
+        if (b.mouse != mouse || b.code != code) continue;
+        if (!down) { bool used = b.held; b.held = false; return used; }
+        if (repeat) return b.held;
+        bool typing = b.text && G::SDL_IsTextInputActive && G::SDL_IsTextInputActive();
+        if (!Active() || !InWorld() || typing) { b.held = false; return false; }
+        b.held = true;
+        SetAutoRun(!S.autoRun, mouse ? "button" : "key");
+        return true;
+    }
+    return false;
+}
+
 void UpdateRun() {
-    bool want = g_cfg.bothRun && S.b[BL].dragging && S.b[BR].dragging;
+    bool want = (g_cfg.bothRun && S.b[BL].dragging && S.b[BR].dragging) || S.autoRun;
     if (want == S.runActive) return;
     S.runActive = want;
     if (!S.realRunHeld) KeyEvent(want);    // with the real key held the game already moves
@@ -198,6 +222,13 @@ void FrameTick() {
     if (S.look && (!InWorld() || !active)) { for (auto& b : S.b) b = Button(); EndLook(); }
     else if (!InWorld() || !active) for (auto& b : S.b) b.pending = false;   // left the world (or the mode) with a press held back: drop it
     for (auto& b : S.b) if (b.replay && now - b.replayTime > 1.0) b.replay = false;
+    void* in = G::Internal();
+    bool back = in && F<int>(in, G::In_DriveKeys[2]);
+    if (S.autoRun) {
+        if (!active || !InWorld()) SetAutoRun(false, "left the game world or the camera mode");
+        else if (back && !S.backWasHeld) SetAutoRun(false, "back key");   // a new press: back held from before doesn't count
+    }
+    S.backWasHeld = back;
     UpdateRun();
     if (S.b[BR].dragging || S.unsent) TurnHero(false);   // unsent: the last turn still has to reach the server
 }
@@ -208,6 +239,10 @@ bool Filter(SDL_Event* e) {
     case SDL_MOUSEBUTTONDOWN:
     case SDL_MOUSEBUTTONUP: {
         if (e->button.which == SDL_TOUCH_MOUSEID) return true;
+        if (AutoRunBind(true, e->button.button, e->type == SDL_MOUSEBUTTONDOWN, false)) {
+            S.window = e->button.windowID; S.timestamp = e->button.timestamp;
+            return false;
+        }
         int i = ButtonIndex(e->button.button);
         if (i < 0) return true;
         S.window = e->button.windowID; S.timestamp = e->button.timestamp;
@@ -276,15 +311,24 @@ bool Filter(SDL_Event* e) {
             else snprintf(name, sizeof name, "#%d", sc);
             Log("key %s %s (scancode %d)", e->type == SDL_KEYDOWN ? "down" : "up  ", name, sc);
         }
+        if (AutoRunBind(false, e->key.keysym.scancode, e->type == SDL_KEYDOWN, e->key.repeat)) {
+            S.window = e->key.windowID; S.timestamp = e->key.timestamp;
+            return false;
+        }
         if (e->key.keysym.scancode != g_cfg.runScancode) return true;
         S.realRunHeld = e->type == SDL_KEYDOWN;
+        // the forward key ends autorun (WoW); holding it on keeps walking, since the game's key stays down
+        if (e->type == SDL_KEYDOWN && !e->key.repeat && S.autoRun) SetAutoRun(false, "forward key");
         return !S.runActive;                 // while both buttons run, the real key changes nothing
     case SDL_WINDOWEVENT:
         if (e->window.event == SDL_WINDOWEVENT_FOCUS_LOST) {
             bool wasRunning = S.runActive;
             for (auto& b : S.b) b = Button();
+            SetAutoRun(false, "window lost focus");
+            for (int k = 0; k < g_cfg.autoRunCount; k++) g_cfg.autoRun[k].held = false;
             EndLook();
             if (wasRunning) { S.runActive = false; if (!S.realRunHeld) KeyEvent(false); }
+            S.realRunHeld = false;           // its release may never arrive while the window is away
         }
         return true;
     }

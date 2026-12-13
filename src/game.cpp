@@ -9,6 +9,7 @@ namespace G {
 int (*SDL_SetRelativeMouseMode)(int) = nullptr;
 void (*SDL_WarpMouseInWindow)(SDL_Window*, int, int) = nullptr;
 SDL_Window* (*SDL_GetWindowFromID)(uint32_t) = nullptr;
+int (*SDL_IsTextInputActive)() = nullptr;
 void** g_pAppManager = nullptr;
 void* p_SDL_PollEvent_slot = nullptr;
 void* p_CameraFollowControl = nullptr;
@@ -81,6 +82,7 @@ bool Init() {
     SDL_SetRelativeMouseMode = (int (*)(int))Scan::Export("SDL_SetRelativeMouseMode");
     SDL_WarpMouseInWindow = (void (*)(SDL_Window*, int, int))Scan::Export("SDL_WarpMouseInWindow");
     SDL_GetWindowFromID = (SDL_Window * (*)(uint32_t)) Scan::Export("SDL_GetWindowFromID");
+    SDL_IsTextInputActive = (int (*)())Scan::Export("SDL_IsTextInputActive");
     p_SDL_PollEvent_slot = DynapiSlot(Scan::Export("SDL_PollEvent"));
     g_pAppManager = (void**)Scan::Export("?g_pAppManager@@3PEAVCAppManager@@EA");
     p_CameraFollowControl = Scan::Export("?Control@CAurBehaviorCameraFollow@@UEAAHM@Z");

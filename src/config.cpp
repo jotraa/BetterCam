@@ -38,6 +38,47 @@ static bool KeyByName(const char* n, int& sc, int& kc) {
     return false;
 }
 
+// "Mouse5", "NumLock", "F1", "KP0", "R" ... -> Bind
+static bool BindByName(const char* n, Bind& b) {
+    b = Bind();
+    if (!_strnicmp(n, "Mouse", 5)) {
+        int m = atoi(n + 5);
+        if (m != 2 && m != 4 && m != 5) return false;   // 1 / 3 are the camera buttons
+        b.mouse = true; b.code = m;
+        return true;
+    }
+    int sc, kc;
+    if (KeyByName(n, sc, kc)) {                       // letters, digits, Space, arrows, KP8
+        b.code = sc;
+        b.text = (sc >= 4 && sc <= 39) || sc == 44 || sc == 96;   // the arrows don't type
+        return true;
+    }
+    if ((n[0] == 'F' || n[0] == 'f') && n[1] >= '1' && n[1] <= '9') {
+        int f = atoi(n + 1);
+        if (f >= 1 && f <= 12) { b.code = 57 + f; return true; }             // F1 = 58
+    }
+    if (!_strnicmp(n, "KP", 2) && n[2] >= '0' && n[2] <= '9' && !n[3]) {
+        b.code = n[2] == '0' ? 98 : 88 + (n[2] - '0'); b.text = true;       // KP1 = 89 ... KP9 = 97, KP0 = 98
+        return true;
+    }
+    struct K { const char* n; int sc; bool text; };
+    static const K keys[] = {
+        {"NumLock", 83, false}, {"CapsLock", 57, false}, {"Tab", 43, false}, {"Grave", 53, true},
+        {"Insert", 73, false}, {"Home", 74, false}, {"PageUp", 75, false}, {"Delete", 76, false},
+        {"End", 77, false}, {"PageDown", 78, false}, {"KPDivide", 84, true}, {"KPMultiply", 85, true},
+        {"KPMinus", 86, true}, {"KPPlus", 87, true}, {"KPEnter", 88, false}, {"KPPeriod", 99, true},
+    };
+    for (auto& k : keys) if (!_stricmp(k.n, n)) { b.code = k.sc; b.text = k.text; return true; }
+    return false;
+}
+
+static void Trim(char* s) {
+    char* a = s;
+    while (*a == ' ' || *a == '\t') a++;
+    memmove(s, a, strlen(a) + 1);
+    for (size_t n = strlen(s); n && (s[n - 1] == ' ' || s[n - 1] == '\t'); ) s[--n] = 0;
+}
+
 void Config_Load(const char* ini) {
     Config& c = g_cfg;
     c.enabled = geti("General", "Enabled", 1, ini) != 0;
@@ -50,9 +91,25 @@ void Config_Load(const char* ini) {
     c.leftOrbit = geti("Mouse", "LeftButtonOrbits", 1, ini) != 0;
     c.bothRun = geti("Mouse", "BothButtonsRun", 1, ini) != 0;
     c.smoothStrafe = geti("Mouse", "SmoothStrafe", 1, ini) != 0;
+    char ar[128] = {};
+    GetPrivateProfileStringA("Mouse", "AutoRun", "Mouse5", ar, sizeof ar, ini);
+    c.autoRunCount = 0;
     char key[32] = {};
     GetPrivateProfileStringA("Mouse", "ForwardKey", "W", key, sizeof key, ini);
     if (!KeyByName(key, c.runScancode, c.runKeycode)) Log("ForwardKey=%s not understood, using W", key);
+    {
+        char list[128];
+        strcpy(list, ar);
+        for (char* t = strtok(list, ","); t; t = strtok(nullptr, ",")) {
+            Trim(t);
+            if (!t[0]) continue;
+            Bind b;
+            if (!BindByName(t, b)) { Log("AutoRun: %s not understood (e.g. Mouse5, Mouse4, Mouse2, NumLock, F5, KP0, R)", t); continue; }
+            if (!b.mouse && b.code == c.runScancode) { Log("AutoRun: %s is the forward key, skipped", t); continue; }
+            if (c.autoRunCount < 4) c.autoRun[c.autoRunCount++] = b;
+            else Log("AutoRun: only 4 buttons / keys, %s skipped", t);
+        }
+    }
     c.minPitch = getf("Camera", "MinPitch", NAN, ini);
     c.maxPitch = getf("Camera", "MaxPitch", 170.0f, ini);   // past 90 = below the hero's head, looking up (WoW)
     c.minZoom = getf("Camera", "MinZoom", NAN, ini);
@@ -62,7 +119,7 @@ void Config_Load(const char* ini) {
     c.logDrive = geti("Debug", "LogDrive", 0, ini) != 0;
     c.onlyInDrivingMode = geti("CameraMode", "ReplaceDrivingMode", 1, ini) != 0;
     GetPrivateProfileStringA("CameraMode", "Name", "Modern (WoW) Camera", c.modeName, sizeof c.modeName, ini);
-    Log("config: enabled=%d sens=%.3f pitchSens=%.3f invert=%d/%d drag=%d turnHero=%d leftOrbit=%d bothRun=%d forward=%s",
+    Log("config: enabled=%d sens=%.3f pitchSens=%.3f invert=%d/%d drag=%d turnHero=%d leftOrbit=%d bothRun=%d forward=%s autoRun=%s",
         c.enabled, c.sensitivity, c.pitchSensitivity, c.invertX, c.invertY, c.dragThreshold, c.rightTurnsHero,
-        c.leftOrbit, c.bothRun, key);
+        c.leftOrbit, c.bothRun, key, ar);
 }

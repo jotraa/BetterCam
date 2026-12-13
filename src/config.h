@@ -1,4 +1,11 @@
 #pragma once
+// a mouse button or keyboard key the player chose for an action
+struct Bind {
+    bool mouse = false;
+    int code = 0;          // SDL mouse button (2 = middle, 4 / 5 = side buttons) or SDL scancode
+    bool text = false;     // a key that types text: ignored while a text box (chat) has the keyboard
+    bool held = false;     // runtime: its press was taken from the game, so its release is too
+};
 struct Config {
     bool enabled = true;
     // [Mouse]
@@ -12,6 +19,8 @@ struct Config {
     bool smoothStrafe = true;      // a lone strafe key runs sideways (hero faces that way) instead of the slow side step
     int runScancode = 26;          // SDL scancode of the game's "move forward" key (26 = W)
     int runKeycode = 'w';
+    Bind autoRun[4];               // [Mouse] AutoRun: buttons / keys that toggle autorun (default Mouse5)
+    int autoRunCount = 0;
     // [Camera] limits (NAN = keep the game's own)
     float minPitch, maxPitch, minZoom, maxZoom;
     bool followBehind = false;     // the game's Driving swing: the camera turns to behind the hero (WoW "Always")
