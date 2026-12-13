@@ -29,6 +29,20 @@ The mouse camera is a camera mode: it replaces the game's **Driving Camera Mode*
 
 To uninstall, delete the two files.
 
+## Other mods that also use winmm.dll
+
+Only one file can be called `winmm.dll`, but BetterCamera can load another mod that uses the same
+name (chain loading). Rename the other mod's `winmm.dll`, for example to `winmm_othermod.dll`, keep it
+in `bin\win32`, and name it in `BetterCamera.ini`:
+
+    [Chain]
+    Forward=winmm_othermod.dll
+
+BetterCamera loads it and passes the game's winmm calls through it, so both mods work. `Load=` loads
+more mod DLLs (comma-separated) that only need to be loaded. `BetterCamera.log` says what was loaded.
+A mod that imports `winmm.dll` by name would call back into BetterCamera; it is still loaded, but the
+game's winmm calls then go straight to Windows.
+
 ## Settings (`BetterCamera.ini`)
 
 `Sensitivity`, `PitchSensitivity`, `InvertX` / `InvertY`, `DragThreshold` (how far the mouse moves
