@@ -10,7 +10,7 @@ A World of Warcraft style mouse camera for **Neverwinter Nights: Enhanced Editio
 | Mouse button 4 (back side button) | autorun on / off; the forward or back key stops it (more buttons or keys, e.g. Num Lock: `AutoRun` in the ini) |
 | Strafe key alone | run sideways at full speed (the hero turns that way, the camera stays) |
 | Click without moving | exactly what the game always did: move / attack / use, radial menu |
-| Wheel | zoom; zoom in all the way for **first person** (the hero is hidden), zoom out to come back |
+| Wheel | smooth zoom (`ZoomSmoothing` in the ini); zoom in all the way for **first person** (the hero is hidden), zoom out to come back |
 
 Clicks on the interface (panels, quickbar, radial menu, spell targeting, dragging items) are never
 touched. While the camera turns, the pointer is hidden and comes back where it was. Works on its own

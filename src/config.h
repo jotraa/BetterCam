@@ -23,6 +23,7 @@ struct Config {
     int autoRunCount = 0;
     // [Camera] limits (NAN = keep the game's own)
     float minPitch, maxPitch, minZoom, maxZoom;
+    float zoomSmoothing = 0.12f;   // seconds the wheel zoom takes to glide (time constant), 0 = the game's own steps
     bool firstPerson = true;       // zooming in past the closest distance goes to first person (WoW)
     bool followBehind = false;     // the game's Driving swing: the camera turns to behind the hero (WoW "Always")
     bool logCamera = true;

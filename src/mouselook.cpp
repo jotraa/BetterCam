@@ -67,6 +67,8 @@ struct State {
     double lastControl = -10;   // last camera update (= we are in the game world)
     // first person: the camera at the hero's head, the hero's model (the camera target) not drawn
     bool firstPerson = false;
+    // smooth zoom (WoW): wheel input waiting to be handed to the camera, a bit every frame
+    float zoomPending = 0, zoomStep = 0; double zoomTime = 0;
     void* volatile hideGob = nullptr;   // the model Gob::Render skips (only compared, never used)
     volatile int hideHits = 0;          // how often it was skipped (logged once, to see that it works)
     double fpSince = 0; bool fpReported = false;
@@ -619,6 +621,7 @@ void SetFirstPerson(bool on, const char* why) {
     S.firstPerson = on;
     S.hideGob = nullptr;
     S.fpSince = Now(); S.fpReported = false; S.hideHits = 0;
+    S.zoomPending = 0;   // the rest of the zoom that got here is used up
     Log("first person %s (%s)", on ? "on" : "off", why);
 }
 
@@ -678,6 +681,26 @@ int hk_Control(void* cam, float dt) {
         if (dmax < dist) dist = dmax;
     }
     F<float>(cam, G::Cam_DistMin) = dist < minD ? dist : minD;              // let the clamp go below the zoom limit
+    // smooth zoom: the game multiplies the distance by f(zoom input), so handing the wheel's input over in
+    // parts across frames ends at the same distance, only gliding there instead of jumping
+    {
+        double now = Now();
+        float fdt = (float)(now - S.zoomTime);
+        S.zoomTime = now;
+        float raw = F<float>(cam, G::Cam_Zoom);
+        if (g_cfg.zoomSmoothing > 0 && G::ZoomKnown) {
+            if (raw != 0) S.zoomStep = fabsf(raw);
+            // at the closest distance (third person) only fresh wheel input counts: the rest of a zoom that
+            // got here is used up, so it never carries on into first person by itself
+            if (!S.firstPerson && S.wantDist <= minD * 1.001f) S.zoomPending = 0;
+            S.zoomPending += raw;
+            if (fdt <= 0 || fdt > 0.25f) fdt = 0.016f;
+            float feed = S.zoomPending * (1.0f - expf(-fdt / g_cfg.zoomSmoothing));
+            if (fabsf(S.zoomPending - feed) < 0.02f * S.zoomStep) feed = S.zoomPending;
+            S.zoomPending -= feed;
+            F<float>(cam, G::Cam_Zoom) = feed;
+        } else S.zoomPending = 0;
+    }
     // at the closest distance, a zoom in this frame may go past it: that is the step into first person
     bool tryFirstPerson = fpAllowed && !S.firstPerson && F<float>(cam, G::Cam_Zoom) != 0 && S.wantDist <= minD * 1.001f;
     if (tryFirstPerson) F<float>(cam, G::Cam_DistMin) = kFirstPersonDist;

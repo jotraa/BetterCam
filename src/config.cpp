@@ -114,6 +114,8 @@ void Config_Load(const char* ini) {
     c.maxPitch = getf("Camera", "MaxPitch", 170.0f, ini);   // past 90 = below the hero's head, looking up (WoW)
     c.minZoom = getf("Camera", "MinZoom", NAN, ini);
     c.maxZoom = getf("Camera", "MaxZoom", NAN, ini);
+    c.zoomSmoothing = getf("Camera", "ZoomSmoothing", 0.12f, ini);
+    if (c.zoomSmoothing < 0) c.zoomSmoothing = 0;
     c.firstPerson = geti("Camera", "FirstPerson", 1, ini) != 0;
     c.followBehind = geti("Camera", "FollowBehind", 0, ini) != 0;
     c.logCamera = geti("Camera", "LogLimits", 1, ini) != 0;
