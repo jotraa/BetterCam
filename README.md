@@ -7,7 +7,7 @@ A World of Warcraft style mouse camera for **Neverwinter Nights: Enhanced Editio
 | Right button held + move | camera follows the mouse, **the hero turns to face where the camera looks** |
 | Left button held + move | camera orbits the hero; the hero keeps its facing |
 | Both buttons held | run forward (steer with the mouse) |
-| Mouse button 5 (side button) | autorun on / off; the forward or back key stops it (more buttons or keys, e.g. Num Lock: `AutoRun` in the ini) |
+| Mouse button 4 (back side button) | autorun on / off; the forward or back key stops it (more buttons or keys, e.g. Num Lock: `AutoRun` in the ini) |
 | Strafe key alone | run sideways at full speed (the hero turns that way, the camera stays) |
 | Click without moving | exactly what the game always did: move / attack / use, radial menu |
 | Wheel | zoom (the game's own) |
@@ -50,7 +50,7 @@ An unusual mod that only looks up winmm by name later, while the game runs, can'
 
 `Sensitivity`, `PitchSensitivity`, `InvertX` / `InvertY`, `DragThreshold` (how far the mouse moves
 before a click becomes a camera drag), `RightButtonTurnsHero`, `LeftButtonOrbits` (0 = the left
-button works exactly as before), `BothButtonsRun`, `AutoRun` (buttons / keys that toggle autorun, e.g. `Mouse5, NumLock`; empty = off), `SmoothStrafe` (a lone strafe key runs sideways
+button works exactly as before), `BothButtonsRun`, `AutoRun` (buttons / keys that toggle autorun, e.g. `Mouse4, NumLock`; empty = off), `SmoothStrafe` (a lone strafe key runs sideways
 instead of the slow side step), `ForwardKey` (the key bound to "move forward" in the game, default W).
 `[Camera]`: `FollowBehind` (0, the default = the camera never swings behind the hero by itself, like
 WoW's "Never" following style; the turn keys still turn it with the hero. 1 = the game's own Driving

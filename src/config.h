@@ -19,7 +19,7 @@ struct Config {
     bool smoothStrafe = true;      // a lone strafe key runs sideways (hero faces that way) instead of the slow side step
     int runScancode = 26;          // SDL scancode of the game's "move forward" key (26 = W)
     int runKeycode = 'w';
-    Bind autoRun[4];               // [Mouse] AutoRun: buttons / keys that toggle autorun (default Mouse5)
+    Bind autoRun[4];               // [Mouse] AutoRun: buttons / keys that toggle autorun (default Mouse4)
     int autoRunCount = 0;
     // [Camera] limits (NAN = keep the game's own)
     float minPitch, maxPitch, minZoom, maxZoom;

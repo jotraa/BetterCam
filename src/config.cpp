@@ -92,7 +92,7 @@ void Config_Load(const char* ini) {
     c.bothRun = geti("Mouse", "BothButtonsRun", 1, ini) != 0;
     c.smoothStrafe = geti("Mouse", "SmoothStrafe", 1, ini) != 0;
     char ar[128] = {};
-    GetPrivateProfileStringA("Mouse", "AutoRun", "Mouse5", ar, sizeof ar, ini);
+    GetPrivateProfileStringA("Mouse", "AutoRun", "Mouse4", ar, sizeof ar, ini);
     c.autoRunCount = 0;
     char key[32] = {};
     GetPrivateProfileStringA("Mouse", "ForwardKey", "W", key, sizeof key, ini);
@@ -104,7 +104,7 @@ void Config_Load(const char* ini) {
             Trim(t);
             if (!t[0]) continue;
             Bind b;
-            if (!BindByName(t, b)) { Log("AutoRun: %s not understood (e.g. Mouse5, Mouse4, Mouse2, NumLock, F5, KP0, R)", t); continue; }
+            if (!BindByName(t, b)) { Log("AutoRun: %s not understood (e.g. Mouse4, Mouse5, Mouse2, NumLock, F5, KP0, R)", t); continue; }
             if (!b.mouse && b.code == c.runScancode) { Log("AutoRun: %s is the forward key, skipped", t); continue; }
             if (c.autoRunCount < 4) c.autoRun[c.autoRunCount++] = b;
             else Log("AutoRun: only 4 buttons / keys, %s skipped", t);
