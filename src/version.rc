@@ -1,0 +1,33 @@
+// Version resource: shown in Windows Explorer under Properties > Details.
+#include <winver.h>
+#include "version.h"
+
+VS_VERSION_INFO VERSIONINFO
+FILEVERSION     BC_VER_MAJOR, BC_VER_MINOR, BC_VER_PATCH, 0
+PRODUCTVERSION  BC_VER_MAJOR, BC_VER_MINOR, BC_VER_PATCH, 0
+FILEFLAGSMASK   VS_FFI_FILEFLAGSMASK
+FILEFLAGS       0
+FILEOS          VOS_NT_WINDOWS32
+FILETYPE        VFT_DLL
+FILESUBTYPE     VFT2_UNKNOWN
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904B0"
+        BEGIN
+            VALUE "CompanyName",      "jotraa"
+            VALUE "FileDescription",  "BetterCamera - mouse camera mod for Neverwinter Nights: Enhanced Edition (loads as a winmm.dll proxy)"
+            VALUE "FileVersion",      BC_VERSION_STR
+            VALUE "InternalName",     "BetterCamera"
+            VALUE "LegalCopyright",   "Copyright (c) 2026 jotraa. MIT License."
+            VALUE "OriginalFilename", "winmm.dll"
+            VALUE "ProductName",      "BetterCamera"
+            VALUE "ProductVersion",   BC_VERSION_STR
+            VALUE "Comments",         "https://github.com/jotraa/BetterCam"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x0409, 1200
+    END
+END

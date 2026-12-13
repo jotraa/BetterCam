@@ -8,6 +8,7 @@
 #include "log.h"
 #include "mouselook.h"
 #include "cameramode.h"
+#include "version.h"
 
 void Proxy_Load();
 
@@ -23,7 +24,7 @@ static void Init() {
     char path[MAX_PATH];
     snprintf(path, sizeof path, "%s\\BetterCamera.log", dir);
     Log_Init(path);
-    Log("BetterCamera 1.0 (built " __DATE__ " " __TIME__ ") in %s", exe);
+    Log("BetterCamera " BC_VERSION_STR " (built " __DATE__ " " __TIME__ ") in %s", exe);
     snprintf(path, sizeof path, "%s\\BetterCamera.ini", dir);
     Config_Load(path);
     if (!g_cfg.enabled) { Log("disabled in BetterCamera.ini"); return; }
