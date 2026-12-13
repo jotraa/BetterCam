@@ -628,16 +628,18 @@ void SetFirstPerson(bool on, const char* why) {
 int hk_Control(void* cam, float dt) {
     void* target = F<void*>(cam, G::Cam_Target);
     void* obj = F<void*>(cam, G::Cam_Object);
-    if (!g_cfg.enabled || !target || !obj) return o_Control(cam, dt);
+    if (!g_cfg.enabled || !target || !obj) { S.hideGob = nullptr; return o_Control(cam, dt); }
     if (!g_pollHooked) InstallPollHook();
     S.lastControl = Now();
     if (cam != S.mainCam) {
         S.mainCam = cam;
         SetFirstPerson(false, "new camera");
+        S.zoomPending = 0; S.gameDistMin = NAN;   // the new camera's own closest distance
         if (g_cfg.logCamera) LogCamera(cam);
     }
     if (!Active()) {   // another camera mode: the game's own
         S.yawAcc = S.pitchAcc = 0;
+        S.zoomPending = 0;
         if (S.firstPerson) {   // leave first person at the closest distance the game allows
             SetFirstPerson(false, "camera mode changed");
             F<float>(cam, G::Cam_Distance) = std::isnan(S.gameDistMin) ? 1.0f : S.gameDistMin;
@@ -669,6 +671,36 @@ int hk_Control(void* cam, float dt) {
     float minD = std::isnan(g_cfg.minZoom) ? S.gameDistMin : g_cfg.minZoom;
     bool fpAllowed = g_cfg.firstPerson && G::ZoomKnown;
     if (S.firstPerson && !fpAllowed) SetFirstPerson(false, "off");
+    // smooth zoom: the game multiplies the distance by f(zoom input), so handing the wheel's input over in
+    // parts across frames ends at the same distance, only gliding there instead of jumping
+    {
+        double now = Now();
+        float fdt = (float)(now - S.zoomTime);
+        S.zoomTime = now;
+        float raw = F<float>(cam, G::Cam_Zoom);   // > 0 = zoom in
+        // first person is decided from the wheel's direction, not from how far one frame moved the camera
+        // (a smoothed notch can move it very little in its first frame)
+        if (S.firstPerson && raw < 0) {
+            SetFirstPerson(false, "zoomed out");               // back to the closest third-person distance
+            S.wantDist = minD; raw = 0;
+        } else if (S.firstPerson) raw = 0;                      // nothing closer than first person
+        else if (fpAllowed && raw > 0 && S.wantDist <= minD * 1.001f) {
+            SetFirstPerson(true, "zoomed in");
+            S.wantDist = kFirstPersonDist; raw = 0;
+        }
+        if (g_cfg.zoomSmoothing > 0 && G::ZoomKnown) {
+            if (raw != 0) S.zoomStep = fabsf(raw);
+            // at the closest distance (third person) only fresh wheel input counts: the rest of a zoom that
+            // got here is used up, so it never carries on into first person by itself
+            if (!S.firstPerson && S.wantDist <= minD * 1.001f && S.zoomPending > 0) S.zoomPending = 0;
+            S.zoomPending += raw;
+            if (fdt <= 0 || fdt > 0.25f) fdt = 0.016f;
+            float feed = S.zoomPending * (1.0f - expf(-fdt / g_cfg.zoomSmoothing));
+            if (fabsf(S.zoomPending - feed) < 0.02f * S.zoomStep) feed = S.zoomPending;
+            S.zoomPending -= feed;
+            F<float>(cam, G::Cam_Zoom) = feed;
+        } else { S.zoomPending = 0; F<float>(cam, G::Cam_Zoom) = raw; }
+    }
     if (S.firstPerson) S.wantDist = kFirstPersonDist;
     float dist = S.wantDist;
     // only once the player has turned the camera past level (the game's own range is left alone)
@@ -681,41 +713,10 @@ int hk_Control(void* cam, float dt) {
         if (dmax < dist) dist = dmax;
     }
     F<float>(cam, G::Cam_DistMin) = dist < minD ? dist : minD;              // let the clamp go below the zoom limit
-    // smooth zoom: the game multiplies the distance by f(zoom input), so handing the wheel's input over in
-    // parts across frames ends at the same distance, only gliding there instead of jumping
-    {
-        double now = Now();
-        float fdt = (float)(now - S.zoomTime);
-        S.zoomTime = now;
-        float raw = F<float>(cam, G::Cam_Zoom);
-        if (g_cfg.zoomSmoothing > 0 && G::ZoomKnown) {
-            if (raw != 0) S.zoomStep = fabsf(raw);
-            // at the closest distance (third person) only fresh wheel input counts: the rest of a zoom that
-            // got here is used up, so it never carries on into first person by itself
-            if (!S.firstPerson && S.wantDist <= minD * 1.001f) S.zoomPending = 0;
-            S.zoomPending += raw;
-            if (fdt <= 0 || fdt > 0.25f) fdt = 0.016f;
-            float feed = S.zoomPending * (1.0f - expf(-fdt / g_cfg.zoomSmoothing));
-            if (fabsf(S.zoomPending - feed) < 0.02f * S.zoomStep) feed = S.zoomPending;
-            S.zoomPending -= feed;
-            F<float>(cam, G::Cam_Zoom) = feed;
-        } else S.zoomPending = 0;
-    }
-    // at the closest distance, a zoom in this frame may go past it: that is the step into first person
-    bool tryFirstPerson = fpAllowed && !S.firstPerson && F<float>(cam, G::Cam_Zoom) != 0 && S.wantDist <= minD * 1.001f;
-    if (tryFirstPerson) F<float>(cam, G::Cam_DistMin) = kFirstPersonDist;
     F<float>(cam, G::Cam_Distance) = dist;
     int r = o_Control(cam, dt);
     float after = F<float>(cam, G::Cam_Distance);
-    if (S.firstPerson) {
-        if (after > dist * 1.001f) {                                           // zoomed out: back to the closest distance
-            SetFirstPerson(false, "zoomed out");
-            S.wantDist = minD;
-        }
-    } else if (tryFirstPerson && after < dist * 0.999f) {
-        SetFirstPerson(true, "zoomed in");
-        S.wantDist = kFirstPersonDist;
-    } else if (fabsf(after - dist) > 1e-4f && dist > 0) {                    // the wheel zoomed: scale what the player wants
+    if (!S.firstPerson && fabsf(after - dist) > 1e-4f && dist > 0) {                    // the wheel zoomed: scale what the player wants
         S.wantDist *= after / dist;
         float mx = F<float>(cam, G::Cam_DistMax);
         if (S.wantDist > mx) S.wantDist = mx;
