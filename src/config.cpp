@@ -54,10 +54,12 @@ void Config_Load(const char* ini) {
     GetPrivateProfileStringA("Mouse", "ForwardKey", "W", key, sizeof key, ini);
     if (!KeyByName(key, c.runScancode, c.runKeycode)) Log("ForwardKey=%s not understood, using W", key);
     c.minPitch = getf("Camera", "MinPitch", NAN, ini);
-    c.maxPitch = getf("Camera", "MaxPitch", NAN, ini);
+    c.maxPitch = getf("Camera", "MaxPitch", 170.0f, ini);   // past 90 = below the hero's head, looking up (WoW)
     c.minZoom = getf("Camera", "MinZoom", NAN, ini);
     c.maxZoom = getf("Camera", "MaxZoom", NAN, ini);
+    c.followBehind = geti("Camera", "FollowBehind", 0, ini) != 0;
     c.logCamera = geti("Camera", "LogLimits", 1, ini) != 0;
+    c.logDrive = geti("Debug", "LogDrive", 0, ini) != 0;
     c.onlyInDrivingMode = geti("CameraMode", "ReplaceDrivingMode", 1, ini) != 0;
     GetPrivateProfileStringA("CameraMode", "Name", "Modern (WoW) Camera", c.modeName, sizeof c.modeName, ini);
     Log("config: enabled=%d sens=%.3f pitchSens=%.3f invert=%d/%d drag=%d turnHero=%d leftOrbit=%d bothRun=%d forward=%s",

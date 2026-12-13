@@ -27,6 +27,7 @@
 #include "MinHook.h"
 #include <windows.h>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 
 namespace {
@@ -57,6 +58,10 @@ struct State {
     uint32_t window = 0;        // SDL window id from the last mouse event
     uint32_t timestamp = 0;
     float yawAcc = 0, pitchAcc = 0;
+    float heroYaw = NAN;
+    // looking up (pitch past 90): the zoom the player chose, and what the last frame measured
+    float wantDist = 0, wroteDist = 0, gameDistMin = NAN;
+    float camDzPerDist = 0, camTargetZ = 0, groundZ = 0; bool camValid = false;        // the hero's yaw at the last camera update (FollowBehind=0)
     double lastControl = -10;   // last camera update (= we are in the game world)
     float fwdX = 0, fwdY = 1; double fwdTime = -10;
     // forward key
@@ -66,6 +71,13 @@ struct State {
     void* mainCam = nullptr;
     int strafeRun = 0;          // -1 / +1: a lone strafe key runs that way (hero faces it), 0 = off
     double strafeTime = -10;    // last drive update that strafe-ran
+    // the hero's heading: what "forward" means for the keys. Only the right button (camera) and the keyboard
+    // turn keys change it (and moving by clicking), never the sideways turns of a strafe
+    float baseX = 0, baseY = 0;
+    double strafeEnd = -10;     // when the last strafe (and its turn back) finished
+    float hpX = 0, hpY = 0;     // hero position at the last update (to see click-to-move)
+    bool restore = false;       // a strafe ended: face the base again once the hero has stopped
+    double restoreSince = 0; float lastPX = 0, lastPY = 0; int still = 0;
 } S;
 
 // events we hand to the game before polling SDL again
@@ -160,6 +172,7 @@ void EndLook() {
 }
 
 void KeyEvent(bool down) {
+    if (g_cfg.logDrive) Log("mod: %s the forward key (both buttons run)", down ? "presses" : "releases");
     SDL_Event e = {};
     e.key.type = down ? SDL_KEYDOWN : SDL_KEYUP;
     e.key.timestamp = S.timestamp;
@@ -255,6 +268,14 @@ bool Filter(SDL_Event* e) {
     }
     case SDL_KEYDOWN:
     case SDL_KEYUP:
+        if (g_cfg.logDrive && !e->key.repeat) {
+            int sc = e->key.keysym.scancode;
+            char name[8];
+            if (sc >= 4 && sc <= 29) snprintf(name, sizeof name, "%c", 'A' + sc - 4);
+            else if (sc >= 30 && sc <= 39) snprintf(name, sizeof name, "%c", sc == 39 ? '0' : '1' + sc - 30);
+            else snprintf(name, sizeof name, "#%d", sc);
+            Log("key %s %s (scancode %d)", e->type == SDL_KEYDOWN ? "down" : "up  ", name, sc);
+        }
         if (e->key.keysym.scancode != g_cfg.runScancode) return true;
         S.realRunHeld = e->type == SDL_KEYDOWN;
         return !S.runActive;                 // while both buttons run, the real key changes nothing
@@ -276,6 +297,82 @@ bool Filter(SDL_Event* e) {
 // faces that way and the drive update sees "forward" for that frame, while the camera holds still.
 void (*o_UpdateDriveMode)(void*) = nullptr;
 
+void FaceBase(void* in, void* cre, bool snap);
+
+// keep the heading up to date (see S.baseX); runs on every drive update
+void UpdateHeading(void* in, void* cre) {
+    Vec3 o = F<Vec3>(cre, G::Cre_Orient);
+    float ol = sqrtf(o.x * o.x + o.y * o.y);
+    float x = F<float>(cre, G::Cre_Pos), y = F<float>(cre, G::Cre_Pos + 4);
+    bool moved = fabsf(x - S.hpX) > 0.001f || fabsf(y - S.hpY) > 0.001f;
+    S.hpX = x; S.hpY = y;
+    if (ol < 0.01f) return;
+    o.x /= ol; o.y /= ol;
+    bool strafing = S.strafeRun || S.restore || F<int>(in, G::In_StrafeL) || F<int>(in, G::In_StrafeR);
+    bool turnKeys = F<int>(in, G::In_TurnL) || F<int>(in, G::In_TurnR);
+    const char* why = nullptr;
+    float nx = S.baseX, ny = S.baseY;
+    if (S.b[BR].dragging) { nx = S.fwdX; ny = S.fwdY; why = "right button"; }
+    else if (turnKeys && !S.strafeRun) { nx = o.x; ny = o.y; why = "turn keys"; }
+    else if (S.baseX == 0 && S.baseY == 0) { nx = o.x; ny = o.y; why = "start"; }
+    else if (!strafing && !Driving(in) && moved && Now() - S.strafeEnd > 2.0) { nx = o.x; ny = o.y; why = "moved by clicking"; }
+    if (!why) return;
+    if (g_cfg.logDrive && (nx * S.baseX + ny * S.baseY) < 0.9998f)
+        Log("mod: heading %.2f %.2f -> %.2f %.2f (%s)", S.baseX, S.baseY, nx, ny, why);
+    S.baseX = nx; S.baseY = ny;
+}
+
+// W / S without a strafe: the game moves the way the hero faces; keep that the heading (a late facing
+// update from the server can leave the hero sideways after a strafe)
+void KeepHeading(void* in, void* cre) {
+    if (S.strafeRun || S.restore || S.b[BR].dragging || (S.baseX == 0 && S.baseY == 0)) return;
+    if (!Driving(in) || F<int>(in, G::In_StrafeL) || F<int>(in, G::In_StrafeR)) return;
+    if (F<int>(in, G::In_TurnL) || F<int>(in, G::In_TurnR)) return;
+    Vec3 o = F<Vec3>(cre, G::Cre_Orient);
+    float ol = sqrtf(o.x * o.x + o.y * o.y);
+    if (ol > 0.01f && (o.x * S.baseX + o.y * S.baseY) / ol > 0.9985f) return;
+    if (g_cfg.logDrive) Log("mod: hero faced %.2f %.2f while moving, back to the heading %.2f %.2f", o.x, o.y, S.baseX, S.baseY);
+    FaceBase(in, cre, true);
+}
+
+void FaceBase(void* in, void* cre, bool snap) {
+    Vec3 b = {S.baseX, S.baseY, 0.0f};
+    if (snap) {
+        typedef void (*SetOrient)(void*, Vec3*);
+        ((SetOrient)((*(void***)cre)[G::vSetOrientation / 8]))(cre, &b);
+    }
+    F<Vec3>(cre, G::Cre_WantFacing1) = b;
+    F<Vec3>(cre, G::Cre_WantFacing2) = b;
+    if (Driving(in)) { F<int>(in, G::In_DriveDirty) = 1; return; }   // the drive update sends it
+    if (void* msg = F<void*>(in, G::In_Message)) {                     // standing: the facing message
+        float v[3] = {b.x, b.y, 0.0f};
+        G::SendFacing(msg, v);
+        S.lastSend = Now(); S.sentX = b.x; S.sentY = b.y;
+    }
+}
+
+// after a strafe: turn back once the hero stands still (or at once if another move key is pressed)
+void RestoreFacing(void* in, void* cre) {
+    if (!cre) { S.restore = false; return; }
+    if (S.b[BR].dragging) {
+        if (g_cfg.logDrive) Log("mod: turn back -> camera (right button)");
+        S.restore = false; S.sentX = S.sentY = 0; TurnHero(true, true); return;
+    }
+    if (S.baseX == 0 && S.baseY == 0) { S.restore = false; return; }
+    if (Driving(in)) {                                                      // W / S: go the way the hero faced
+        if (g_cfg.logDrive) Log("mod: turn back now (another move key) -> %.2f %.2f", S.baseX, S.baseY);
+        S.restore = false; S.strafeEnd = Now(); FaceBase(in, cre, true); return;
+    }
+    float px = F<float>(cre, G::Cre_Pos), py = F<float>(cre, G::Cre_Pos + 4);
+    bool moved = fabsf(px - S.lastPX) > 0.001f || fabsf(py - S.lastPY) > 0.001f;
+    S.lastPX = px; S.lastPY = py;
+    S.still = moved ? 0 : S.still + 1;
+    if (S.still >= 3 || Now() - S.restoreSince > 1.0) {
+        if (g_cfg.logDrive) Log("mod: turn back (%s) -> %.2f %.2f", S.still >= 3 ? "hero stopped" : "timeout", S.baseX, S.baseY);
+        S.restore = false; S.strafeEnd = Now(); FaceBase(in, cre, false);
+    }
+}
+
 void hk_UpdateDriveMode(void* in) {
     int l = F<int>(in, G::In_StrafeL), r = F<int>(in, G::In_StrafeR);
     bool lone = (l != 0) != (r != 0) && !F<int>(in, G::In_DriveFwd) && !F<int>(in, G::In_DriveFwdRun) &&
@@ -283,22 +380,71 @@ void hk_UpdateDriveMode(void* in) {
     void* cre = nullptr;
     if (g_cfg.smoothStrafe && lone && Active() && InWorld() && Now() - S.fwdTime < 0.5 && G::HeroTurnAvailable())
         cre = G::Player();
+    void* cre0 = G::HeroTurnAvailable() ? G::Player() : nullptr;   // for putting the facing back
+    if (cre0 && (!(F<uint8_t>(cre0, G::Cre_DriveFlags) & 2) || !F<int>(cre0, G::Cre_DriveOk))) cre0 = nullptr;
+    if (cre0 && g_cfg.smoothStrafe && Active()) { UpdateHeading(in, cre0); KeepHeading(in, cre0); }
+    if (g_cfg.logDrive && cre0) {
+        // after a strafe: where the hero is and faces, every 50 ms for 1.5 s (a step = it moves, a turn = it turns)
+        // while any move / turn key is down (or the mod strafes, or turns back), and 1.5 s after: every 50 ms
+        static double tEnd = -10, tNext = 0;
+        static float px = 0, py = 0;
+        bool busy = l || r || Driving(in) || F<int>(in, G::In_TurnL) || F<int>(in, G::In_TurnR) || S.strafeRun || S.restore;
+        if (busy) tEnd = Now() + 1.5;
+        if (Now() < tEnd && Now() >= tNext) {
+            tNext = Now() + 0.05;
+            Vec3 o = F<Vec3>(cre0, G::Cre_Orient);
+            float x = F<float>(cre0, G::Cre_Pos), y = F<float>(cre0, G::Cre_Pos + 4);
+            Log("  hero pos %.2f %.2f (moved %.2f) facing %.2f %.2f (yaw %.0f) | keys fwd%d run%d back%d L%d R%d turnL%d turnR%d | moving %d | rmb %d strafeRun %d restore %d base %.2f %.2f",
+                x, y, sqrtf((x - px) * (x - px) + (y - py) * (y - py)), o.x, o.y, atan2f(o.y, o.x) * 57.29578f,
+                F<int>(in, G::In_DriveFwd) != 0, F<int>(in, G::In_DriveFwdRun) != 0, F<int>(in, G::In_DriveBack) != 0, l != 0, r != 0,
+                F<int>(in, G::In_TurnL) != 0, F<int>(in, G::In_TurnR) != 0, F<uint8_t>(cre0, 0x37e), S.b[BR].dragging, S.strafeRun,
+                S.restore, S.baseX, S.baseY);
+            px = x; py = y;
+        }
+    }
+    if (g_cfg.logDrive) {
+        // one line per change of the drive keys or of what the mod did with them
+        static int last = -1;
+        int flags = cre ? F<uint8_t>(cre, G::Cre_DriveFlags) : 0, ok = cre ? F<int>(cre, G::Cre_DriveOk) : 0;
+        int st = (l != 0) | (r != 0) << 1 | (F<int>(in, G::In_DriveFwd) != 0) << 2 | (F<int>(in, G::In_DriveFwdRun) != 0) << 3 |
+                 (F<int>(in, G::In_DriveBack) != 0) << 4 | (cre != nullptr) << 5 | ((flags & 2) != 0) << 6 | (ok != 0) << 7 |
+                 (S.strafeRun != 0) << 8;
+        if (st != last) {
+            Log("drive: L%d R%d fwd%d run%d back%d | lone %d active %d world %d camAge %.2f | hero %d driveFlag %d driveOk %d | strafeRun %d dirty %d",
+                l != 0, r != 0, F<int>(in, G::In_DriveFwd) != 0, F<int>(in, G::In_DriveFwdRun) != 0, F<int>(in, G::In_DriveBack) != 0,
+                lone, Active(), InWorld(), Now() - S.fwdTime, cre != nullptr, (flags & 2) != 0, ok != 0, S.strafeRun,
+                F<int>(in, G::In_DriveDirty));
+            last = st;
+        }
+    }
     if (!cre || !(F<uint8_t>(cre, G::Cre_DriveFlags) & 2) || !F<int>(cre, G::Cre_DriveOk)) {
         if (S.strafeRun) {
             // strafe over: face where the camera looks again, or Driving mode swings the camera round
             S.strafeRun = 0;
             F<int>(in, G::In_DriveDirty) = 1;
-            S.sentX = S.sentY = 0;
-            TurnHero(true, true);
+            // the hero still slides on for a moment after the key comes up (the server stops it): turning it
+            // back now makes that slide a sideways shuffle, so the turn waits until it stands still
+            S.restore = true; S.restoreSince = Now(); S.still = 0;
+            if (g_cfg.logDrive) Log("mod: strafe %s ended, turning back when the hero stops", S.strafeRun > 0 ? "right" : "left");
+            if (cre0) { S.lastPX = F<float>(cre0, G::Cre_Pos); S.lastPY = F<float>(cre0, G::Cre_Pos + 4); }
         }
+        if (S.restore) RestoreFacing(in, cre0);
         o_UpdateDriveMode(in);
         return;
     }
     int side = r ? 1 : -1;
-    // camera right on the ground plane = (fy, -fx)
-    Vec3 dir = {side * S.fwdY, -side * S.fwdX, 0.0f};
+    bool pending = S.restore;   // strafing again before the turn back: the base stays what it was
+    S.restore = false;
     Vec3 cur = F<Vec3>(cre, G::Cre_Orient);
     float cl = sqrtf(cur.x * cur.x + cur.y * cur.y);
+    if (S.baseX == 0 && S.baseY == 0) {   // no heading yet
+        if (cl > 0.01f) { S.baseX = cur.x / cl; S.baseY = cur.y / cl; } else { S.baseX = S.fwdX; S.baseY = S.fwdY; }
+    }
+    // right of the base on the ground plane = (by, -bx)
+    Vec3 dir = {side * S.baseY, -side * S.baseX, 0.0f};
+    if (g_cfg.logDrive && side != S.strafeRun)
+        Log("mod: strafe %s starts: base %.2f %.2f (%s), hero turns to %.2f %.2f", side > 0 ? "right" : "left", S.baseX, S.baseY,
+            S.b[BR].dragging ? "camera" : pending ? "turn back pending" : "heading", dir.x, dir.y);
     bool turn = cl < 0.01f || (cur.x * dir.x + cur.y * dir.y) / cl < 0.9985f;   // ~3 degrees
     if (turn || side != S.strafeRun) {
         typedef void (*SetOrient)(void*, Vec3*);
@@ -388,6 +534,25 @@ void InstallPollHook() {
     Log("hooked SDL_PollEvent (slot %p, was %p), thread %lu", (void*)slot, cur, GetCurrentThreadId());
 }
 
+// FollowBehind=0: the camera stays where it was put, but the keyboard turn keys turn it together with the
+// hero (as in WoW), by the hero's own turn since the last update
+void FollowTurnKeys(void* cam) {
+    void* in = G::Internal();
+    void* cre = G::HeroTurnAvailable() ? G::Player() : nullptr;
+    if (!G::VectorYaw || !in || !cre) { S.heroYaw = NAN; return; }
+    Vec3 o = F<Vec3>(cre, G::Cre_Orient);
+    if (o.x * o.x + o.y * o.y < 1e-4f) { S.heroYaw = NAN; return; }
+    float yaw = G::VectorYaw(&o);
+    bool turning = (F<int>(in, G::In_TurnL) || F<int>(in, G::In_TurnR)) && !S.look && !S.strafeRun;
+    if (turning && !std::isnan(S.heroYaw)) {
+        float d = yaw - S.heroYaw;
+        while (d > 180) d -= 360;
+        while (d < -180) d += 360;
+        if (fabsf(d) < 45) F<float>(cam, G::Cam_YawAdd) += d;   // a big jump is a teleport or a script, not a key turn
+    }
+    S.heroYaw = yaw;
+}
+
 int hk_Control(void* cam, float dt) {
     void* target = F<void*>(cam, G::Cam_Target);
     void* obj = F<void*>(cam, G::Cam_Object);
@@ -405,13 +570,40 @@ int hk_Control(void* cam, float dt) {
     if (!std::isnan(g_cfg.maxZoom)) F<float>(cam, G::Cam_DistMax) = g_cfg.maxZoom;
     // Driving mode swings the camera behind the hero through the yaw velocity: not while the hero runs
     // sideways (it would follow the hero round) or while the mouse turns the camera
-    if (S.strafeRun || S.look) F<float>(cam, G::Cam_YawVel) = 0;
+    if (S.strafeRun || S.look || !g_cfg.followBehind) F<float>(cam, G::Cam_YawVel) = 0;
+    if (!g_cfg.followBehind) FollowTurnKeys(cam);
     if (S.yawAcc != 0 || S.pitchAcc != 0) {
         F<float>(cam, G::Cam_YawAdd) += S.yawAcc;
         F<float>(cam, G::Cam_PitchAdd) += S.pitchAcc;
         S.yawAcc = S.pitchAcc = 0;
     }
+    // Below the hero's head the camera would go under the ground: bring it in so it stays above the
+    // ground under the hero, using how high the camera sat per unit of distance in the last frame.
+    float d = F<float>(cam, G::Cam_Distance);
+    if (S.wroteDist == 0 || fabsf(d - S.wroteDist) > 1e-4f) S.wantDist = d;   // the game or the player changed it
+    if (std::isnan(S.gameDistMin)) S.gameDistMin = F<float>(cam, G::Cam_DistMin);
+    float dist = S.wantDist;
+    float minD = std::isnan(g_cfg.minZoom) ? S.gameDistMin : g_cfg.minZoom;
+    // only once the player has turned the camera past level (the game's own range is left alone)
+    float pitchNow = F<float>(cam, G::Cam_Pitch) + S.pitchAcc;
+    if (S.camValid && pitchNow > 90.0f && S.camDzPerDist < -0.01f) {
+        float room = S.camTargetZ - (S.groundZ + 0.3f);                       // how far below the target it may go
+        float floor = minD < 1.0f ? minD : 1.0f;                              // never into the hero
+        float dmax = room > 0 ? room / -S.camDzPerDist : floor;
+        if (dmax < floor) dmax = floor;
+        if (dmax < dist) dist = dmax;
+    }
+    F<float>(cam, G::Cam_DistMin) = dist < minD ? dist : minD;              // let the clamp go below the zoom limit
+    F<float>(cam, G::Cam_Distance) = dist;
     int r = o_Control(cam, dt);
+    float after = F<float>(cam, G::Cam_Distance);
+    if (fabsf(after - dist) > 1e-4f && dist > 0) {                           // the wheel zoomed: scale what the player wants
+        S.wantDist *= after / dist;
+        float mx = F<float>(cam, G::Cam_DistMax);
+        if (S.wantDist > mx) S.wantDist = mx;
+        if (S.wantDist < minD) S.wantDist = minD;
+    }
+    S.wroteDist = after;
     // where the camera looks, on the ground plane: from the camera towards what it follows
     typedef Vec3* (*GetPos)(void*, Vec3*);
     Vec3 cp, tp;
@@ -419,6 +611,26 @@ int hk_Control(void* cam, float dt) {
     Vec3* t = ((GetPos)((*(void***)target)[G::vAur_GetPosition / 8]))(target, &tp);
     float dx = t->x - c->x, dy = t->y - c->y, l = sqrtf(dx * dx + dy * dy);
     if (l > 0.01f) { S.fwdX = dx / l; S.fwdY = dy / l; S.fwdTime = S.lastControl; }
+    float cd = sqrtf(dx * dx + dy * dy + (c->z - t->z) * (c->z - t->z));
+    S.camValid = false;
+    if (cd > 0.05f) {
+        S.camDzPerDist = (c->z - t->z) / cd;
+        S.camTargetZ = t->z;
+        void* hero = G::HeroTurnAvailable() ? G::Player() : nullptr;
+        S.groundZ = hero ? F<float>(hero, G::Cre_Pos + 8) : t->z - 1.5f;
+        S.camValid = true;
+        static int logged = 0;
+        if (g_cfg.logCamera && logged < 6) {
+            // what the camera looks at, and how high it sits, at a few pitches (to check the looking-up clamp)
+            static float lastP = -1000;
+            float p = F<float>(cam, G::Cam_Pitch);
+            if (fabsf(p - lastP) > 20) {
+                Log("camera geometry: pitch %.1f distance %.2f | camera z %.2f target z %.2f hero z %.2f | rise per distance %.2f",
+                    p, F<float>(cam, G::Cam_Distance), c->z, t->z, S.groundZ, S.camDzPerDist);
+                lastP = p; logged++;
+            }
+        }
+    }
     return r;
 }
 

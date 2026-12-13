@@ -35,7 +35,9 @@ To uninstall, delete the two files.
 before a click becomes a camera drag), `RightButtonTurnsHero`, `LeftButtonOrbits` (0 = the left
 button works exactly as before), `BothButtonsRun`, `SmoothStrafe` (a lone strafe key runs sideways
 instead of the slow side step), `ForwardKey` (the key bound to "move forward" in the game, default W).
-`[Camera]` can widen the game's pitch and zoom limits; the log shows the game's own values when you
+`[Camera]`: `FollowBehind` (0, the default = the camera never swings behind the hero by itself, like
+WoW's "Never" following style; the turn keys still turn it with the hero. 1 = the game's own Driving
+swing). `MaxPitch` (default 170) lets the camera go below the hero's head and look up, as in WoW; it comes in closer so it stays above the ground (89 = the game's own limit). It can also change the zoom limits; the log shows the game's own values when you
 enter an area. `[CameraMode]`: `ReplaceDrivingMode=0` makes the mouse camera work in every camera
 mode; `Name` is what the Driving entry is called.
 

@@ -20,6 +20,7 @@ extern void* p_SDL_PollEvent_slot;    // dynapi table slot of SDL_PollEvent
 extern void* p_CameraFollowControl;   // CAurBehaviorCameraFollow::Control
 extern void* p_HandleLMouseDown;      // CGuiMan::HandleLMouseDown
 extern void* p_HandleRMouseDown;      // CGuiMan::HandleRMouseDown
+extern float (*VectorYaw)(const Vec3*);    // Yaw(Vector): degrees, same convention as the camera yaw
 extern void* p_GetEvents;             // CExoInput::GetEvents: this frame's input events (0x28 each, [0] = value)
 constexpr size_t InputEvent_Size = 0x28;
 
@@ -33,6 +34,8 @@ bool HeroTurnAvailable();
 constexpr size_t App_Internal = 0x8;
 constexpr size_t In_DriveDirty = 0x1b0, In_Message = 0x208;
 constexpr size_t In_DriveFwd = 0x1b4, In_DriveFwdRun = 0x1b8, In_DriveBack = 0x1bc, In_StrafeL = 0x1c8, In_StrafeR = 0x1cc;
+constexpr size_t Cre_Pos = 0x38;   // position (x, y, z), just before the orientation (0x44)
+constexpr size_t In_TurnL = 0x1c0, In_TurnR = 0x1c4;   // drive mode turn keys
 constexpr size_t In_DriveKeys[] = {0x1b4, 0x1b8, 0x1bc, 0x1c8, 0x1cc};   // fwd, run, back, strafe L/R
 constexpr size_t Cre_Orient = 0x44, Cre_DriveFlags = 0x37c, Cre_DriveOk = 0x41c;
 constexpr size_t Cre_WantFacing1 = 0x2a8, Cre_WantFacing2 = 0x2b4;

@@ -77,7 +77,7 @@ def main():
                  '??$Get@_J@CExoConfig@@QEAA_JAEBV?$basic_string@DU?$char_traits@D@std@@V?$allocator@D@2@@std@@_N@Z',
                  '?SetOverride@CTlkTable@@QEAAXIAEBVCExoString@@@Z', '?OpenFile@CTlkTable@@QEAAHVCExoString@@@Z',
                  '?Reload@CTlkTable@@QEAAHXZ', '?ClearOverrides@CTlkTable@@QEAAXXZ',
-                 '?g_pAppManager@@3PEAVCAppManager@@EA']:
+                 '?g_pAppManager@@3PEAVCAppManager@@EA', '?Yaw@@YAMAEBVVector@@@Z']:
         report(name in exports, 'export %s %s' % (name, hex(base + exports[name]) if name in exports else ''))
     # SDL dynapi stub: rex.W jmp [rip+rel32]
     st = exports.get('SDL_PollEvent', 0)

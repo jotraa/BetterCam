@@ -15,6 +15,7 @@ void* p_CameraFollowControl = nullptr;
 void* p_HandleLMouseDown = nullptr;
 void* p_HandleRMouseDown = nullptr;
 void* p_GetEvents = nullptr;
+float (*VectorYaw)(const Vec3*) = nullptr;
 void* (*GetPlayerCreature)(void*) = nullptr;
 void (*SendFacing)(void*, const float*) = nullptr;
 size_t vSetOrientation = 0;
@@ -86,6 +87,7 @@ bool Init() {
     p_HandleLMouseDown = Scan::Export("?HandleLMouseDown@CGuiMan@@QEAAHH@Z");
     p_HandleRMouseDown = Scan::Export("?HandleRMouseDown@CGuiMan@@QEAAHXZ");
     p_GetEvents = Scan::Export("?GetEvents@CExoInput@@QEAAPEAUCExoInputEvent@@AEAHHH@Z");
+    VectorYaw = (float (*)(const Vec3*))Scan::Export("?Yaw@@YAMAEBVVector@@@Z");   // optional
     struct { const void* p; const char* n; } need[] = {
         {(void*)SDL_SetRelativeMouseMode, "SDL_SetRelativeMouseMode"}, {(void*)SDL_WarpMouseInWindow, "SDL_WarpMouseInWindow"},
         {(void*)SDL_GetWindowFromID, "SDL_GetWindowFromID"}, {p_SDL_PollEvent_slot, "SDL_PollEvent (dynapi slot)"},

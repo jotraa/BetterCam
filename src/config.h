@@ -14,7 +14,9 @@ struct Config {
     int runKeycode = 'w';
     // [Camera] limits (NAN = keep the game's own)
     float minPitch, maxPitch, minZoom, maxZoom;
-    bool logCamera = true;         // log the camera's own limits once (for tuning the values above)
+    bool followBehind = false;     // the game's Driving swing: the camera turns to behind the hero (WoW "Always")
+    bool logCamera = true;
+    bool logDrive = false;         // [Debug] LogDrive: log the movement keys and the strafe decision         // log the camera's own limits once (for tuning the values above)
     // [CameraMode]
     bool onlyInDrivingMode = true; // the mouse camera is the game's Driving camera mode (renamed below)
     char modeName[64] = "Modern (WoW) Camera";
