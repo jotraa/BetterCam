@@ -18,6 +18,13 @@
 //    added to its one-shot yaw / pitch inputs, and the camera's look direction is read back.
 //  * Zooming in past the closest distance goes to first person: the distance drops to almost 0 (the camera
 //    sits at the point it looks at, above the hero's head) and Gob::Render skips the hero's model.
+//  * The game's dialogue zoom does nothing in the Driving camera mode: its per-frame update is run as if
+//    another mode was selected, and what it asks of the camera (yaw velocity, zoom) is let through.
+//    The camera then looks from the height of the model's eyes: its head node, wherever the animation has it.
+//    With FirstPersonBody the model is drawn, but its head node (and all that hangs on it) is switched off
+//    while the frame is drawn, and the camera sits where the head is.
+//  * Fog: the area's fog range and the camera's far clip are moved out only while a frame is drawn (and while
+//    the game looks for what is under the pointer), so the game never sees or adds to the changed values.
 //  * The hero is turned the way the game turns it in place (wanted facing + facing message) or,
 //    while walking, through the keyboard-drive update (orientation + "send now").
 #include "mouselook.h"
@@ -69,9 +76,16 @@ struct State {
     bool firstPerson = false;
     // smooth zoom (WoW): wheel input waiting to be handed to the camera, a bit every frame
     float zoomPending = 0, zoomStep = 0; double zoomTime = 0;
+    double dialogTime = -10;
+    void* dialogCam = nullptr;          // the client camera, when the dialogue zoom ran since the last camera update
     void* volatile hideGob = nullptr;   // the model Gob::Render skips (only compared, never used)
     volatile int hideHits = 0;          // how often it was skipped (logged once, to see that it works)
     double fpSince = 0; bool fpReported = false;
+    float eyeZ = NAN; double eyeTime = 0;   // first person: eye height above the camera target (smoothed)
+    void* bodyGob = nullptr;                // first person with the body shown: the model whose head is not drawn
+    float eyeX = 0, eyeY = 0;               // where its head is, from the camera target (smoothed)
+    float viewDist = 0;                     // the camera distance in any camera mode (for the fog)
+    void* camObj = nullptr;                 // the game camera (its CAurObject)
     float yawToHeading = 0; bool yawKnown = false;   // the camera yaw -> the heading it looks along
     float fwdX = 0, fwdY = 1; double fwdTime = -10;
     // forward key
@@ -107,6 +121,9 @@ bool Pop(SDL_Event* e) {
 int (*o_PollEvent)(SDL_Event*) = nullptr;
 void (*o_GobRender)(void*, bool) = nullptr;
 int (*o_Control)(void*, float) = nullptr;
+void (*o_RenderScene)(void*) = nullptr;
+int (*o_HitCheck)(void*, int, int, void*, void*) = nullptr;
+int (*o_UpdateDialogCamera)(void*, float) = nullptr;
 int (*o_HandleLMouseDown)(void*, int) = nullptr;
 int (*o_HandleRMouseDown)(void*) = nullptr;
 void* (*o_GetEvents)(void*, int*, int, int) = nullptr;
@@ -622,15 +639,136 @@ void SetFirstPerson(bool on, const char* why) {
     S.hideGob = nullptr;
     S.fpSince = Now(); S.fpReported = false; S.hideHits = 0;
     S.zoomPending = 0;   // the rest of the zoom that got here is used up
+    S.eyeZ = NAN; S.bodyGob = nullptr;
     Log("first person %s (%s)", on ? "on" : "off", why);
 }
 
+// The height of the model's eyes above its own position; NAN when the model has no head to go by.
+float ModelEyeHeight(void* gob, float gobZ) {
+    typedef int (*PartPos)(void*, const char*, Vec3*, void*);
+    void* fn = (*(void***)gob)[G::vAur_GetPartPosition / 8];
+    if (fn != G::p_GobPartPosition) return NAN;   // not a model, or another layout
+    Vec3 p;
+    // player races: the head's joint is at the base of the skull, the eyes about 10 cm up (all races' heads)
+    if (((PartPos)fn)(gob, "head_g", &p, nullptr)) return p.z - gobZ + 0.10f;
+    // creatures: markers for effects, above the skull
+    if (((PartPos)fn)(gob, "head", &p, nullptr)) return (p.z - gobZ) * 0.85f;
+    if (((PartPos)fn)(gob, "headconjure", &p, nullptr)) return (p.z - gobZ) * 0.8f;
+    return NAN;
+}
+
+// a node of a model ("root" = all of it); only player races have a "head_g"
+void* ModelPart(void* gob, const char* node) {
+    if (!G::p_GobGetPart) return nullptr;
+    void* fn = (*(void***)gob)[G::vAur_GetPart / 8];
+    return fn == G::p_GobGetPart ? ((void* (*)(void*, const char*))fn)(gob, node) : nullptr;
+}
+
+// first person: follow the eyes, softly (idle breathing and footsteps would shake the view)
+void UpdateEyes(void* target, const Vec3& at) {
+    S.bodyGob = g_cfg.fpBody && o_RenderScene && ModelPart(target, "head_g") ? target : nullptr;
+    if ((!g_cfg.fpEyeHeight && !S.bodyGob) || !G::FocusKnown) { S.eyeZ = NAN; return; }
+    float e = ModelEyeHeight(target, at.z);
+    float hx = 0, hy = 0;
+    if (S.bodyGob) {   // running leans the head forward: stay with it, or the view is inside the chest
+        typedef int (*PartPos)(void*, const char*, Vec3*, void*);
+        Vec3 h;
+        if (((PartPos)G::p_GobPartPosition)(target, "head_g", &h, nullptr)) { hx = h.x - at.x; hy = h.y - at.y; }
+    }
+    bool ok = e > 0.05f && e < 30.0f;             // false for NAN too
+    double now = Now();
+    if (!ok) { S.eyeZ = NAN; S.bodyGob = nullptr; return; }
+    if (std::isnan(S.eyeZ)) {
+        S.eyeZ = e; S.eyeX = hx; S.eyeY = hy;
+        Log("first person: eyes at %.2f m%s", e, S.bodyGob ? ", body shown without its head" : "");
+    } else {
+        float k = 1.0f - expf(-(float)(now - S.eyeTime) / 0.15f);
+        S.eyeZ += (e - S.eyeZ) * k; S.eyeX += (hx - S.eyeX) * k; S.eyeY += (hy - S.eyeY) * k;
+    }
+    S.eyeTime = now;
+}
+
+// The farther view, for as long as this object lives. Only for the game camera: portraits and other
+// interface scenes have cameras of their own.
+struct FarView {
+    void* cam = nullptr; void* scene = nullptr;
+    float farClip = 0, start = 0, end = 0;
+    static int depth;
+    explicit FarView(void* c) {
+        if (depth++ || !g_cfg.enabled || !S.camObj || (char*)c + G::RCam_Object != (char*)S.camObj || !InWorld()) return;
+        scene = F<void*>(c, G::RCam_Scene);
+        if (!scene) return;
+        farClip = F<float>(c, G::RCam_Far);
+        start = F<float>(scene, G::Scene_FogStart); end = F<float>(scene, G::Scene_FogEnd);
+        if (!(end > 1.0f)) return;
+        float s = start, e = end;
+        if (g_cfg.fogDistance > e) { s *= g_cfg.fogDistance / e; e = g_cfg.fogDistance; }
+        // zoomed out past the game's own farthest distance: the fog must not swallow the hero
+        float extra = S.viewDist - 25.0f;
+        if (extra > 0) { s += extra; e += extra; }
+        if (e <= end) return;
+        cam = c;
+        F<float>(c, G::RCam_Far) = farClip + (e - end);
+        F<float>(scene, G::Scene_FogStart) = s; F<float>(scene, G::Scene_FogEnd) = e;
+        static float logged = 0;
+        if (g_cfg.logCamera && fabsf(logged - end) > 0.5f) { logged = end; Log("fog: the area's %.0f-%.0f m drawn as %.0f-%.0f m", start, end, s, e); }
+    }
+    ~FarView() {
+        depth--;
+        if (!cam) return;
+        F<float>(cam, G::RCam_Far) = farClip;
+        F<float>(scene, G::Scene_FogStart) = start; F<float>(scene, G::Scene_FogEnd) = end;
+    }
+};
+int FarView::depth = 0;
+
+// First person: a part of the hero's model switched off for as long as this object lives. Drawing: the head, when
+// the body is shown (else Gob::Render skips the model). Picking: the camera is inside the head, so clicks must go
+// through it, or through the whole model when that is hidden. The camera behaviour drops its target when the
+// model goes away, so a model that is still the target is still there.
+struct PartOff {
+    void* part = nullptr; uint8_t was = 0;
+    PartOff(void* c, bool picking) {
+        if (!S.firstPerson || !G::p_GobGetPart || (!S.bodyGob && !picking) || !S.camObj || (char*)c + G::RCam_Object != (char*)S.camObj || !InWorld()) return;
+        void* gob = F<void*>(S.mainCam, G::Cam_Target);
+        if (!gob || (S.bodyGob && gob != S.bodyGob)) return;
+        part = ModelPart(gob, S.bodyGob ? "head_g" : "root");
+        if (!part) return;
+        was = F<uint8_t>(part, G::Part_Enabled);
+        F<uint8_t>(part, G::Part_Enabled) = 0;
+    }
+    ~PartOff() { if (part) F<uint8_t>(part, G::Part_Enabled) = was; }
+};
+
+void hk_RenderScene(void* cam) { FarView v(cam); PartOff p(cam, false); o_RenderScene(cam); }
+int hk_HitCheck(void* cam, int x, int y, void* pos, void* info) { FarView v(cam); PartOff p(cam, true); return o_HitCheck(cam, x, y, pos, info); }
+
+// "Enable Dialog Zoom": the game skips the zoom in the Driving camera mode, which is the one the mouse camera
+// replaces. Nothing but that check reads the mode during this call.
+int hk_UpdateDialogCamera(void* cc, float dt) {
+    S.dialogCam = nullptr;
+    void* in = G::Internal();
+    void* opt = in ? F<void*>(in, 0) : nullptr;
+    if (!opt || !F<uint8_t>(cc, G::Dlg_State) || !Active()) return o_UpdateDialogCamera(cc, dt);
+    uint8_t& mode = F<uint8_t>(opt, G::Opt_CameraMode);
+    uint8_t was = mode;
+    if (was == 2) mode = 0;
+    int r = o_UpdateDialogCamera(cc, dt);
+    mode = was;
+    S.dialogCam = cc; S.dialogTime = Now();
+    return r;
+}
+
 int hk_Control(void* cam, float dt) {
+    void* dlg = S.dialogCam;   // set again before the next camera update while a conversation moves the camera
+    S.dialogCam = nullptr;
+    if (cam != S.mainCam || Now() - S.dialogTime > 0.25) dlg = nullptr;   // from before an area change: may be gone
     void* target = F<void*>(cam, G::Cam_Target);
     void* obj = F<void*>(cam, G::Cam_Object);
     if (!g_cfg.enabled || !target || !obj) { S.hideGob = nullptr; return o_Control(cam, dt); }
     if (!g_pollHooked) InstallPollHook();
     S.lastControl = Now();
+    S.camObj = obj;
     if (cam != S.mainCam) {
         S.mainCam = cam;
         SetFirstPerson(false, "new camera");
@@ -645,6 +783,7 @@ int hk_Control(void* cam, float dt) {
             F<float>(cam, G::Cam_Distance) = std::isnan(S.gameDistMin) ? 1.0f : S.gameDistMin;
             if (!std::isnan(S.gameDistMin)) F<float>(cam, G::Cam_DistMin) = S.gameDistMin;
         }
+        S.viewDist = F<float>(cam, G::Cam_Distance);
         return o_Control(cam, dt);
     }
     if (!std::isnan(g_cfg.minPitch)) F<float>(cam, G::Cam_PitchMin) = g_cfg.minPitch;
@@ -653,7 +792,14 @@ int hk_Control(void* cam, float dt) {
     if (!std::isnan(g_cfg.maxZoom)) F<float>(cam, G::Cam_DistMax) = g_cfg.maxZoom;
     // Driving mode swings the camera behind the hero through the yaw velocity: not while the hero runs
     // sideways (it would follow the hero round) or while the mouse turns the camera
-    if (S.strafeRun || S.look || !g_cfg.followBehind) F<float>(cam, G::Cam_YawVel) = 0;
+    // (in a conversation it is the dialogue zoom turning the camera, until the player turns it)
+    if (dlg) {
+        void* in = G::Internal();
+        bool keys = in && (F<int>(in, G::In_TurnL) || F<int>(in, G::In_TurnR));
+        if (S.yawAcc != 0 || S.strafeRun || keys) F<int>(dlg, G::Dlg_UserTurned) = 1;
+    }
+    bool dlgTurn = dlg && !F<int>(dlg, G::Dlg_UserTurned);
+    if (S.strafeRun || S.look || (!g_cfg.followBehind && !dlgTurn)) F<float>(cam, G::Cam_YawVel) = 0;
     if (!g_cfg.followBehind) FollowTurnKeys(cam);
     if (S.yawAcc != 0 || S.pitchAcc != 0) {
         F<float>(cam, G::Cam_YawAdd) += S.yawAcc;
@@ -678,17 +824,21 @@ int hk_Control(void* cam, float dt) {
         float fdt = (float)(now - S.zoomTime);
         S.zoomTime = now;
         float raw = F<float>(cam, G::Cam_Zoom);   // > 0 = zoom in
+        // the dialogue zoom's own input: it aims for an exact distance, so it is not smoothed, and it only
+        // goes to first person when that is where the conversation started
+        bool dlgZoom = dlg && !F<int>(dlg, G::Dlg_UserZoomed);
+        bool fpEnter = !dlgZoom || (F<uint8_t>(dlg, G::Dlg_State) == 2 && F<float>(dlg, G::Dlg_SavedDist) < minD);
         // first person is decided from the wheel's direction, not from how far one frame moved the camera
         // (a smoothed notch can move it very little in its first frame)
         if (S.firstPerson && raw < 0) {
             SetFirstPerson(false, "zoomed out");               // back to the closest third-person distance
             S.wantDist = minD; raw = 0;
         } else if (S.firstPerson) raw = 0;                      // nothing closer than first person
-        else if (fpAllowed && raw > 0 && S.wantDist <= minD * 1.001f) {
+        else if (fpAllowed && fpEnter && raw > 0 && S.wantDist <= minD * 1.001f) {
             SetFirstPerson(true, "zoomed in");
             S.wantDist = kFirstPersonDist; raw = 0;
         }
-        if (g_cfg.zoomSmoothing > 0 && G::ZoomKnown) {
+        if (g_cfg.zoomSmoothing > 0 && G::ZoomKnown && !dlgZoom) {
             if (raw != 0) S.zoomStep = fabsf(raw);
             // at the closest distance (third person) only fresh wheel input counts: the rest of a zoom that
             // got here is used up, so it never carries on into first person by itself
@@ -710,11 +860,37 @@ int hk_Control(void* cam, float dt) {
         float floor = minD < 1.0f ? minD : 1.0f;                              // never into the hero
         float dmax = room > 0 ? room / -S.camDzPerDist : floor;
         if (dmax < floor) dmax = floor;
-        if (dmax < dist) dist = dmax;
+        if (dmax < dist) {
+            dist = dmax;
+            // held in close by the ground: the dialogue zoom could never get where it wants
+            if (dlg) F<int>(dlg, G::Dlg_UserZoomed) = 1;
+        }
     }
     F<float>(cam, G::Cam_DistMin) = dist < minD ? dist : minD;              // let the clamp go below the zoom limit
     F<float>(cam, G::Cam_Distance) = dist;
+    typedef Vec3* (*GetPos)(void*, Vec3*);
+    if (S.firstPerson) {
+        Vec3 fp;
+        UpdateEyes(target, *((GetPos)((*(void***)target)[G::vAur_GetPosition / 8]))(target, &fp));
+    }
+    bool eyes = S.firstPerson && !std::isnan(S.eyeZ);
+    float focusZ = F<float>(cam, G::Cam_FocusZ);   // the game's own, put back right after
+    if (eyes) F<float>(cam, G::Cam_FocusZ) = S.eyeZ + g_cfg.fpEyeOffset;
+    bool body = eyes && S.bodyGob;
+    float focusX = F<float>(cam, G::Cam_FocusX), focusY = F<float>(cam, G::Cam_FocusY), follow = F<float>(cam, G::Cam_FollowRate);
+    if (body) {
+        // in front of the neck, on the side the player looks to, and without the camera's lag: the body would run ahead
+        bool dir = Now() - S.fwdTime < 0.25;
+        F<float>(cam, G::Cam_FocusX) = S.eyeX + (dir ? S.fwdX * 0.15f : 0);
+        F<float>(cam, G::Cam_FocusY) = S.eyeY + (dir ? S.fwdY * 0.15f : 0);
+        F<float>(cam, G::Cam_FollowRate) = 1e6f;
+    }
     int r = o_Control(cam, dt);
+    if (eyes) F<float>(cam, G::Cam_FocusZ) = focusZ;
+    if (body) {
+        F<float>(cam, G::Cam_FocusX) = focusX; F<float>(cam, G::Cam_FocusY) = focusY;
+        F<float>(cam, G::Cam_FollowRate) = follow;
+    }
     float after = F<float>(cam, G::Cam_Distance);
     if (!S.firstPerson && fabsf(after - dist) > 1e-4f && dist > 0) {                    // the wheel zoomed: scale what the player wants
         S.wantDist *= after / dist;
@@ -722,15 +898,14 @@ int hk_Control(void* cam, float dt) {
         if (S.wantDist > mx) S.wantDist = mx;
         if (S.wantDist < minD) S.wantDist = minD;
     }
-    S.wroteDist = after;
+    S.wroteDist = S.viewDist = after;
     // where the camera looks, on the ground plane: from the camera towards what it follows
-    typedef Vec3* (*GetPos)(void*, Vec3*);
     Vec3 cp, tp;
     Vec3* c = ((GetPos)((*(void***)obj)[G::vAur_GetPosition / 8]))(obj, &cp);
     Vec3* t = ((GetPos)((*(void***)target)[G::vAur_GetPosition / 8]))(target, &tp);
     float dx = t->x - c->x, dy = t->y - c->y, l = sqrtf(dx * dx + dy * dy);
     float camYaw = F<float>(cam, G::Cam_Yaw);
-    if (l > 0.3f && G::VectorYaw) {
+    if (!S.firstPerson && l > 0.3f && G::VectorYaw) {   // (in first person the camera can be in front of the hero)
         // remember how the camera yaw maps to the heading it looks along: in first person the camera sits
         // (almost) on top of what it follows, so that heading has to come from the yaw
         Vec3 f = {dx / l, dy / l, 0.0f};
@@ -741,10 +916,10 @@ int hk_Control(void* cam, float dt) {
         // Yaw(Vector) is atan2(-x, y) in degrees: back to a direction
         float a = (camYaw + S.yawToHeading) * 0.017453293f;
         S.fwdX = -sinf(a); S.fwdY = cosf(a); S.fwdTime = S.lastControl;
-    } else if (l > 0.01f) { S.fwdX = dx / l; S.fwdY = dy / l; S.fwdTime = S.lastControl; }
+    } else if (!S.firstPerson && l > 0.01f) { S.fwdX = dx / l; S.fwdY = dy / l; S.fwdTime = S.lastControl; }
     // first person: hide the model of what the camera follows (the hero)
-    S.hideGob = S.firstPerson && o_GobRender ? target : nullptr;
-    if (S.firstPerson && !S.fpReported && Now() - S.fpSince > 1.0) {
+    S.hideGob = S.firstPerson && o_GobRender && !S.bodyGob ? target : nullptr;
+    if (S.firstPerson && !S.bodyGob && !S.fpReported && Now() - S.fpSince > 1.0) {
         S.fpReported = true;
         if (!o_GobRender) Log("first person: Gob::Render not hooked, the hero stays visible");
         else Log(S.hideHits ? "first person: the hero's model is hidden" : "first person: the hero's model was not seen being drawn (target %p)", target);
@@ -825,6 +1000,12 @@ bool MouseLook_Install() {
     if (G::p_GobRender && G::ZoomKnown && g_cfg.firstPerson &&
         !Hook(G::p_GobRender, (void*)hk_GobRender, (void**)&o_GobRender, "Gob::Render"))
         o_GobRender = nullptr;   // first person still works, with the hero drawn
+    // hooked even without FogDistance: zooming out past the game's own limit needs it too
+    if (G::p_RenderScene && Hook(G::p_RenderScene, (void*)hk_RenderScene, (void**)&o_RenderScene, "Camera::RenderScene"))
+        Hook(G::p_HitCheck, (void*)hk_HitCheck, (void**)&o_HitCheck, "Camera::HitCheck");
+    if (G::p_UpdateDialogCamera &&
+        !Hook(G::p_UpdateDialogCamera, (void*)hk_UpdateDialogCamera, (void**)&o_UpdateDialogCamera, "UpdateDialogCamera"))
+        Log("the game's dialogue zoom will not work with the mouse camera");
     // SDL_PollEvent is hooked on the first camera update (see InstallPollHook)
     return true;
 }

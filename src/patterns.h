@@ -58,7 +58,43 @@
 //   ... the distance is multiplied by the result: mulss xmm1,[rsi+0x48] ; movss [rsi+0x48],xmm1
 #define PAT_CAM_ZOOM      "F3 0F 59 ?? 4C F3 0F 59 05"
 #define PAT_CAM_DIST_ZOOM "F3 0F 59 ?? 48 F3 0F 11 ?? 48"
+//   what it looks at: target position + offset (z: addss xmm8,[rsi+0x44])
+#define PAT_CAM_FOCUS_Z   "F3 44 0F 58 ?? 44"
+#define PAT_CAM_FOCUS_X   "F3 44 0F 58 ?? 3C"
+#define PAT_CAM_FOCUS_Y   "F3 44 0F 58 ?? 40"
+//   how fast it follows: mulss xmm6,[rsi+0x50] ; movss xmm0,[0.5]  (what is left of the lag = 0.5 ^ (dt * rate))
+#define PAT_CAM_FOLLOW    "F3 0F 59 ?? 50 F3 0F 10 05"
 #define CAM_SEARCH_RANGE  0x400
+// Gob::SetSubtreeEnabled (exported): setne cl ; mov [part+0x34],cl (0 = the part and all below it are not drawn)
+#define PAT_PART_ENABLED  "0F 95 C1 88 48 34"
+#define PART_SEARCH_RANGE 0x30
+
+// Camera::RenderScene / HitCheck (exported): scene +0x90, near / far clip distance +0x4d0 / +0x4d4
+#define PAT_RS_SCENE      "48 83 BB 90 00 00 00 00"
+#define PAT_RS_NEAR       "F3 0F 10 ?? D0 04 00 00"
+#define PAT_RS_FAR        "F3 0F 10 ?? D4 04 00 00"
+#define RS_SEARCH_RANGE   0x480
+#define PAT_HC_SCENE      "48 83 B9 90 00 00 00 00"
+#define HC_SEARCH_RANGE   0xC0
+// Scene::DoFog (exported): fog start / end +0x144 / +0x148
+#define PAT_FOG_START     "F3 0F 10 ?? 44 01 00 00"
+#define PAT_FOG_END       "F3 0F 10 ?? 48 01 00 00"
+#define FOG_SEARCH_RANGE  0x80
+
+// the game's dialogue zoom ("Enable Dialog Zoom"), in the client camera's per-frame update:
+//   call UpdateDialogCamera ; xor edi,edi ; test eax,eax ; je ; cmp byte [rbx+0x258],2 (state: 1 talking,
+//   2 going back) ; mov dword [rbx+0x288],1
+#define PAT_DLG_CALL      "E8 ?? ?? ?? ?? 33 FF 85 C0 74 ?? 80 BB 58 02 00 00 02 C7 83 88 02 00 00 01 00 00 00"
+// UpdateDialogCamera, near its start: state 0x258, "the player turned" 0x280, "the player zoomed" 0x284
+#define PAT_DLG_BODY      "80 B9 58 02 00 00 00 0F 84 ?? ?? ?? ?? 83 B9 80 02 00 00 00 74 ?? 83 B9 84 02 00 00 00"
+#define DLG_SEARCH_RANGE  0x600
+//   its zoom step: movaps xmm3,xmm9 ; mov rcx,rdi ; call ZoomTowards ; test eax,eax ; je ; test ebx,ebx
+#define PAT_DLG_ZOOM      "41 0F 28 D9 48 8B CF E8 ?? ?? ?? ?? 85 C0 74 ?? 85 DB"
+#define PAT_DLG_ZOOM_CALL 7
+// ZoomTowards: call GetOptions ; cmp byte [rax+0x1d],2 ; je (does nothing in the Driving camera mode)
+#define PAT_DLG_MODE      "E8 ?? ?? ?? ?? 80 78 1D 02 0F 84"
+// GetOptions(CClientExoApp*): mov rax,[rcx+8] (the internal) ; mov rax,[rax] ; ret
+#define PAT_APP_OPTIONS   "48 8B 41 08 48 8B 00 C3"
 
 // in UpdateDriveMode: movsd xmm0,[rdi+0x44] (creature orientation), strafe keys 0x1c8 / 0x1cc
 #define PAT_DRIVE_ORIENT  "F2 0F 10 ?? 44"

@@ -117,6 +117,12 @@ void Config_Load(const char* ini) {
     c.zoomSmoothing = getf("Camera", "ZoomSmoothing", 0.12f, ini);
     if (c.zoomSmoothing < 0) c.zoomSmoothing = 0;
     c.firstPerson = geti("Camera", "FirstPerson", 1, ini) != 0;
+    c.fpEyeHeight = geti("Camera", "FirstPersonEyeHeight", 1, ini) != 0;
+    c.fpEyeOffset = getf("Camera", "FirstPersonEyeOffset", 0.0f, ini) / 100.0f;   // cm
+    c.fpBody = geti("Camera", "FirstPersonBody", 0, ini) != 0;
+    c.fogDistance = getf("Camera", "FogDistance", 0.0f, ini);
+    if (!(c.fogDistance > 0)) c.fogDistance = 0;
+    if (c.fogDistance > 1000) c.fogDistance = 1000;
     c.followBehind = geti("Camera", "FollowBehind", 0, ini) != 0;
     c.logCamera = geti("Camera", "LogLimits", 1, ini) != 0;
     c.logDrive = geti("Debug", "LogDrive", 0, ini) != 0;

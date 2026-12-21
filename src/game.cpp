@@ -18,11 +18,17 @@ void* p_HandleRMouseDown = nullptr;
 void* p_GetEvents = nullptr;
 void* p_GobRender = nullptr;
 bool ZoomKnown = false;
+bool FocusKnown = false;
+void* p_RenderScene = nullptr;
+void* p_HitCheck = nullptr;
+void* p_GobPartPosition = nullptr;
+void* p_GobGetPart = nullptr;
 float (*VectorYaw)(const Vec3*) = nullptr;
 void* (*GetPlayerCreature)(void*) = nullptr;
 void (*SendFacing)(void*, const float*) = nullptr;
 size_t vSetOrientation = 0;
 void* p_UpdateDriveMode = nullptr;
+void* p_UpdateDialogCamera = nullptr;
 
 static bool Has(const char* pat, uintptr_t lo, uintptr_t hi, const char* what) {
     if (Scan::Find(pat, lo, hi, nullptr)) return true;
@@ -77,6 +83,36 @@ static bool InitHeroTurn() {
     return true;
 }
 
+static void InitView() {
+    uintptr_t r = (uintptr_t)Scan::Export("?RenderScene@Camera@@UEAAXXZ");
+    uintptr_t h = (uintptr_t)Scan::Export("?HitCheck@Camera@@UEAAHHHPEAVVector@@PEAVCHitInfo@@@Z");
+    uintptr_t f = (uintptr_t)Scan::Export("?DoFog@Scene@@UEAAXXZ");
+    if (!r || !h || !f ||
+        !Has(PAT_RS_SCENE, r, r + RS_SEARCH_RANGE, "render scene") || !Has(PAT_RS_NEAR, r, r + RS_SEARCH_RANGE, "render near clip") ||
+        !Has(PAT_RS_FAR, r, r + RS_SEARCH_RANGE, "render far clip") || !Has(PAT_HC_SCENE, h, h + HC_SEARCH_RANGE, "hit check scene") ||
+        !Has(PAT_RS_FAR, h, h + HC_SEARCH_RANGE, "hit check far clip") ||
+        !Has(PAT_FOG_START, f, f + FOG_SEARCH_RANGE, "fog start") || !Has(PAT_FOG_END, f, f + FOG_SEARCH_RANGE, "fog end")) {
+        Log("FogDistance is not available in this build");
+        return;
+    }
+    p_RenderScene = (void*)r; p_HitCheck = (void*)h;
+}
+
+static bool InitDialogZoom() {
+    uintptr_t c = 0, z = 0, m = 0;
+    int n = Scan::FindAll(PAT_DLG_CALL, &c);
+    if (n != 1) { Log("dialogue camera pattern: %d matches (want 1)", n); return false; }
+    uintptr_t f = Scan::Rel32(c);
+    if (!Scan::InText(f) || !Has(PAT_DLG_BODY, f, f + 0x80, "dialogue camera state")) return false;
+    if (!Scan::Find(PAT_DLG_ZOOM, f, f + DLG_SEARCH_RANGE, &z)) { Log("pattern not found: dialogue zoom step"); return false; }
+    uintptr_t zt = Scan::Rel32(z + PAT_DLG_ZOOM_CALL);
+    if (!Scan::InText(zt) || !Scan::Find(PAT_DLG_MODE, zt, zt + 0xC0, &m)) { Log("pattern not found: dialogue zoom camera mode"); return false; }
+    uintptr_t go = Scan::Rel32(m);
+    if (!Scan::InText(go) || !Has(PAT_APP_OPTIONS, go, go + 8, "client options")) return false;
+    p_UpdateDialogCamera = (void*)f;
+    return true;
+}
+
 bool HeroTurnAvailable() { return GetPlayerCreature && SendFacing && vSetOrientation; }
 
 bool Init() {
@@ -115,8 +151,19 @@ bool Init() {
         return false;
     }
     ZoomKnown = Has(PAT_CAM_ZOOM, c, ch, "camera zoom input") && Has(PAT_CAM_DIST_ZOOM, c, ch, "camera zoom distance");
+    p_GobPartPosition = Scan::Export("?GetPartPosition@Gob@@UEAAHPEBDPEAVVector@@PEAVQuaternion@@@Z");   // optional
+    FocusKnown = p_GobPartPosition && Has(PAT_CAM_FOCUS_Z, c, ch, "camera focus height");
+    if (!FocusKnown) Log("first person eye height is not available in this build");
+    InitView();
+    uintptr_t se = (uintptr_t)Scan::Export("?SetSubtreeEnabled@Gob@@UEAA_NPEBDH@Z");
+    if (FocusKnown && p_RenderScene && se && Has(PAT_PART_ENABLED, se, se + PART_SEARCH_RANGE, "model part switch") &&
+        Has(PAT_CAM_FOCUS_X, c, ch, "camera focus x") && Has(PAT_CAM_FOCUS_Y, c, ch, "camera focus y") &&
+        Has(PAT_CAM_FOLLOW, c, ch, "camera follow rate"))
+        p_GobGetPart = Scan::Export("?GetPart@Gob@@UEAAPEAVCAurPart@@PEBD@Z");
+    if (!p_GobGetPart) Log("FirstPersonBody is not available in this build");
     if (!ZoomKnown) Log("first person is not available in this build");
     if (!InitHeroTurn()) Log("hero turning with the right button is not available in this build (camera still works)");
+    if (!InitDialogZoom()) Log("the game's dialogue zoom does not work with the mouse camera in this build");
     return true;
 }
 

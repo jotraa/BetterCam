@@ -25,6 +25,10 @@ struct Config {
     float minPitch, maxPitch, minZoom, maxZoom;
     float zoomSmoothing = 0.12f;   // seconds the wheel zoom takes to glide (time constant), 0 = the game's own steps
     bool firstPerson = true;       // zooming in past the closest distance goes to first person (WoW)
+    bool fpEyeHeight = true;       // first person at the height of the model's own eyes (race, size, phenotype)
+    float fpEyeOffset = 0.0f;      // metres added to that (centimetres in the ini)
+    bool fpBody = false;           // first person shows the body (without its head)
+    float fogDistance = 0.0f;      // metres the area's fog ends at, at least (0 = the area's own)
     bool followBehind = false;     // the game's Driving swing: the camera turns to behind the hero (WoW "Always")
     bool logCamera = true;
     bool logDrive = false;         // [Debug] LogDrive: log the movement keys and the strafe decision         // log the camera's own limits once (for tuning the values above)

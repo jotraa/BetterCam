@@ -55,7 +55,11 @@ instead of the slow side step), `ForwardKey` (the key bound to "move forward" in
 `[Camera]`: `FollowBehind` (0, the default = the camera never swings behind the hero by itself, like
 WoW's "Never" following style; the turn keys still turn it with the hero. 1 = the game's own Driving
 swing). `FirstPerson=0` stops zooming in from going to first person. `MaxPitch` (default 170) lets the camera go below the hero's head and look up, as in WoW; it comes in closer so it stays above the ground (89 = the game's own limit). It can also change the zoom limits; the log shows the game's own values when you
-enter an area. `[CameraMode]`: `ReplaceDrivingMode=0` makes the mouse camera work in every camera
+enter an area: `MaxZoom` (50 in the ini that comes with the mod, the game's own is 25) and `MinZoom`. `FirstPersonEyeHeight` puts first
+person at the eyes of the model you play (race, size, sitting, shapeshifted), `FirstPersonEyeOffset` adjusts it in centimetres (e.g. `5` or `-5`). `FirstPersonBody=1` shows your own
+body (without the head) when you look down. `FogDistance`
+(100 in the ini) moves nearer fog out to that many metres, in every camera mode; empty = each area's own. Creatures still appear at about
+45 m, which is up to the server. For any limit, empty = the game's own. `[CameraMode]`: `ReplaceDrivingMode=0` makes the mouse camera work in every camera
 mode; `Name` is what the Driving entry is called.
 
 ## Game updates
@@ -65,8 +69,8 @@ BetterCamera has no hard-coded addresses. It finds what it needs when the game s
 * by **name** from `nwmain.exe`'s export table: SDL2 (input), the Aurora camera
   (`CAurBehaviorCameraFollow::Control`), the interface's mouse handlers (`CGuiMan::HandleL/RMouseDown`)
   and `g_pAppManager`;
-* by **byte pattern** (`src/patterns.h`) for the three client internals that are not exported
-  (the player creature, the facing message, the hero's orientation). The patterns wildcard what
+* by **byte pattern** (`src/patterns.h`) for the few client internals that are not exported
+  (the player creature, the facing message, the hero's orientation, the dialogue camera). The patterns wildcard what
   moves between builds and keep the structure offsets literal, so a build that changes an offset
   makes the pattern miss and switches that feature off (logged) instead of writing to the wrong
   place.
@@ -100,6 +104,11 @@ Needs `mingw-w64-gcc` (`x86_64-w64-mingw32-g++`) and Python 3.
 * First person: the camera's one-shot zoom input (`+0x4c`) shows a zoom in at the closest distance;
   the distance then drops to almost 0, so the camera sits at the point it looks at above the hero.
   `Gob::Render` skips the hero's model while it is there.
+  The camera's focus height is then the model's head node (`Gob::GetPartPosition`), as animated.
+* Fog: `Camera::RenderScene` and `Camera::HitCheck` run with the camera's far clip and the scene's fog range moved out,
+  and get the area's own values back right after. Zoomed out past 25 m, the fog moves along.
+* Dialogue zoom ("Enable Dialog Zoom"): the game skips it in the Driving camera mode, so its update runs as if another
+  mode was selected. Turning or zooming by hand during a conversation takes over from it.
 * A lone strafe key: the keyboard-drive update (hooked at its one call site) sees "forward" with the
   hero facing sideways from the camera, so it runs instead of side-stepping.
 * The camera mode: `camera.mode` is read from the game's config (2 = Driving), and the Driving

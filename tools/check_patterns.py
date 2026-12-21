@@ -77,7 +77,10 @@ def main():
                  '??$Get@_J@CExoConfig@@QEAA_JAEBV?$basic_string@DU?$char_traits@D@std@@V?$allocator@D@2@@std@@_N@Z',
                  '?SetOverride@CTlkTable@@QEAAXIAEBVCExoString@@@Z', '?OpenFile@CTlkTable@@QEAAHVCExoString@@@Z',
                  '?Reload@CTlkTable@@QEAAHXZ', '?ClearOverrides@CTlkTable@@QEAAXXZ',
-                 '?g_pAppManager@@3PEAVCAppManager@@EA', '?Yaw@@YAMAEBVVector@@@Z', '?Render@Gob@@UEAAX_N@Z']:
+                 '?g_pAppManager@@3PEAVCAppManager@@EA', '?Yaw@@YAMAEBVVector@@@Z', '?Render@Gob@@UEAAX_N@Z',
+                 '?RenderScene@Camera@@UEAAXXZ', '?HitCheck@Camera@@UEAAHHHPEAVVector@@PEAVCHitInfo@@@Z',
+                 '?DoFog@Scene@@UEAAXXZ', '?GetPartPosition@Gob@@UEAAHPEBDPEAVVector@@PEAVQuaternion@@@Z',
+                 '?SetSubtreeEnabled@Gob@@UEAA_NPEBDH@Z', '?GetPart@Gob@@UEAAPEAVCAurPart@@PEBD@Z']:
         report(name in exports, 'export %s %s' % (name, hex(base + exports[name]) if name in exports else ''))
     # SDL dynapi stub: rex.W jmp [rip+rel32]
     st = exports.get('SDL_PollEvent', 0)
@@ -107,13 +110,37 @@ def main():
         if s:
             print('     SetOrientation slot = %s' % hex(struct.unpack_from('<I', img, s[0] + P['PAT_DRIVE_SETORIENT_SLOT'])[0]))
 
+    m = find(img, P['PAT_DLG_CALL'], tlo, thi)
+    report(len(m) == 1, 'dialogue camera call unique (%d matches)' % len(m))
+    if len(m) == 1:
+        fn = rel32(img, m[0])
+        print('     UpdateDialogCamera = %s' % hex(base + fn))
+        report(find(img, P['PAT_DLG_BODY'], fn, fn + 0x80), 'dialogue camera state 0x258 / 0x280 / 0x284')
+        z = find(img, P['PAT_DLG_ZOOM'], fn, fn + P['DLG_SEARCH_RANGE'])
+        report(z, 'dialogue zoom step')
+        if z:
+            zt = rel32(img, z[0] + P['PAT_DLG_ZOOM_CALL'])
+            o = find(img, P['PAT_DLG_MODE'], zt, zt + 0xC0)
+            report(o, 'dialogue zoom checks the camera mode (options 0x1d)')
+            if o:
+                go = rel32(img, o[0])
+                report(find(img, P['PAT_APP_OPTIONS'], go, go + 8) == [go], 'client options at internal +0')
+
     c = exports.get('?Control@CAurBehaviorCameraFollow@@UEAAHM@Z')
     if c:
         hi = c + P['CAM_SEARCH_RANGE']
         for k in ['PAT_CAM_YAW_ADD', 'PAT_CAM_PITCH_ADD', 'PAT_CAM_YAW_ST', 'PAT_CAM_PITCH_ST', 'PAT_CAM_GETPOS',
                   'PAT_CAM_TARGET', 'PAT_CAM_YAWVEL', 'PAT_CAM_PITCH_LIM', 'PAT_CAM_DIST_LIM', 'PAT_CAM_DIST_MIN',
-                  'PAT_CAM_ZOOM', 'PAT_CAM_DIST_ZOOM']:
+                  'PAT_CAM_ZOOM', 'PAT_CAM_DIST_ZOOM', 'PAT_CAM_FOCUS_Z', 'PAT_CAM_FOCUS_X',
+                  'PAT_CAM_FOCUS_Y', 'PAT_CAM_FOLLOW']:
             report(find(img, P[k], c, hi), 'camera %s' % k)
+    for name, rng, pats in [('?RenderScene@Camera@@UEAAXXZ', 'RS_SEARCH_RANGE', ['PAT_RS_SCENE', 'PAT_RS_NEAR', 'PAT_RS_FAR']),
+                            ('?HitCheck@Camera@@UEAAHHHPEAVVector@@PEAVCHitInfo@@@Z', 'HC_SEARCH_RANGE', ['PAT_HC_SCENE', 'PAT_RS_FAR']),
+                            ('?DoFog@Scene@@UEAAXXZ', 'FOG_SEARCH_RANGE', ['PAT_FOG_START', 'PAT_FOG_END']),
+                            ('?SetSubtreeEnabled@Gob@@UEAA_NPEBDH@Z', 'PART_SEARCH_RANGE', ['PAT_PART_ENABLED'])]:
+        e = exports.get(name)
+        for k in pats if e else []:
+            report(find(img, P[k], e, e + P[rng]), 'view %s in %s' % (k, name.split('@')[0][1:]))
     print('ALL OK' if ok else 'SOME CHECKS FAILED')
     sys.exit(0 if ok else 1)
 
