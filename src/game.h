@@ -29,6 +29,8 @@ extern void* p_HitCheck;              // Camera::HitCheck: what is under the poi
 extern void* p_GobPartPosition;       // Gob::GetPartPosition: where a node of a model is (world)
 extern bool FocusKnown;               // the camera's focus offset is where the mod expects it (eye height)
 extern void* p_GobGetPart;            // Gob::GetPart; null when a body without head cannot be shown
+extern void* (*CameraBehavior)(void* cam, int);   // Camera::GetBehavior(-1): what moves the camera now
+extern bool EventSizeKnown;           // the events GetEvents returns are as big as the mod expects
 extern void* p_GetEvents;             // CExoInput::GetEvents: this frame's input events (0x28 each, [0] = value)
 constexpr size_t InputEvent_Size = 0x28;
 

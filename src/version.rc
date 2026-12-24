@@ -16,7 +16,11 @@ BEGIN
         BLOCK "040904B0"
         BEGIN
             VALUE "CompanyName",      "jotraa"
+#ifdef BC_DIAMOND
+            VALUE "FileDescription",  "BetterCamera - mouse camera mod for Neverwinter Nights Diamond Edition (loads as a winmm.dll proxy)"
+#else
             VALUE "FileDescription",  "BetterCamera - mouse camera mod for Neverwinter Nights: Enhanced Edition (loads as a winmm.dll proxy)"
+#endif
             VALUE "FileVersion",      BC_VERSION_STR
             VALUE "InternalName",     "BetterCamera"
             VALUE "LegalCopyright",   "Copyright (c) 2026 jotraa. MIT License."

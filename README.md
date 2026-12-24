@@ -1,6 +1,7 @@
 # BetterCamera
 
-A World of Warcraft style mouse camera for **Neverwinter Nights: Enhanced Edition** (Windows / Proton, 64-bit).
+A World of Warcraft style mouse camera for **Neverwinter Nights: Enhanced Edition** (Windows / Proton, 64-bit)
+and **Neverwinter Nights Diamond Edition** (1.69, 32-bit). Each has its own package; the files are not interchangeable.
 
 | Mouse | What it does |
 |---|---|
@@ -29,6 +30,14 @@ The mouse camera is a camera mode: it replaces the game's **Driving Camera Mode*
 3. Start the game. `bin\win32\BetterCamera.log` says what was found and hooked.
 
 To uninstall, delete the two files.
+
+### Diamond Edition
+
+Use the Diamond package: copy its `winmm.dll` and `BetterCamera.ini` next to `nwmain.exe` in the game's main folder,
+then pick **Modern (WoW) Camera** in the camera mode option. `BetterCamera.log` appears in the same folder.
+
+Not in the Diamond version: `SmoothStrafe`, `FirstPersonBody` and `FogDistance`. `AutoRun` takes mouse buttons, F1-F12,
+NumLock and the Insert / Home / End / Page keys, and the game sees those presses too.
 
 ## Other mods that also use winmm.dll
 
@@ -59,7 +68,7 @@ enter an area: `MaxZoom` (50 in the ini that comes with the mod, the game's own 
 person at the eyes of the model you play (race, size, sitting, shapeshifted), `FirstPersonEyeOffset` adjusts it in centimetres (e.g. `5` or `-5`). `FirstPersonBody=1` shows your own
 body (without the head) when you look down. `FogDistance`
 (100 in the ini) moves nearer fog out to that many metres, in every camera mode; empty = each area's own. Creatures still appear at about
-45 m, which is up to the server. For any limit, empty = the game's own. `[CameraMode]`: `ReplaceDrivingMode=0` makes the mouse camera work in every camera
+45 m, which is up to the server. For the other limits, empty = the game's own. `[CameraMode]`: `ReplaceDrivingMode=0` makes the mouse camera work in every camera
 mode; `Name` is what the Driving entry is called.
 
 ## Game updates
@@ -80,12 +89,17 @@ nothing at all. To check a new game build without starting it:
 
     make check GAMEEXE="/path/to/bin/win32/nwmain.exe"
 
+Diamond's exe exports nothing, so there everything is found by pattern (`src/diamond/find32.cpp`), with the same rules:
+
+    make check-diamond GAMEEXE="/path/to/nwmain.exe"
+
 ## Build
 
 Needs `mingw-w64-gcc` (`x86_64-w64-mingw32-g++`) and Python 3.
 
     make            # build/winmm.dll
-    make release    # build/BetterCamera.zip
+    make diamond    # build-diamond/winmm.dll; needs a 32-bit MinGW, MINGW32=/path/to/bin/
+    make release    # dist/: one zip per edition, from the two DLLs above
 
 ## How it works
 

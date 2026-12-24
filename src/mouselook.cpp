@@ -572,7 +572,7 @@ int hk_HandleRMouseDown(void* gm) { return WorldPress(BR, o_HandleRMouseDown(gm)
 // so the replayed one would always count as a double-click: read it as a single press again.
 void* hk_GetEvents(void* input, int* count, int a, int b) {
     void* ev = o_GetEvents(input, count, a, b);
-    if (g_replayInFlight > 0 && ev && count && *count > 0) {
+    if (G::EventSizeKnown && g_replayInFlight > 0 && ev && count && *count > 0) {
         for (int i = 0; i < *count && g_replayInFlight > 0; i++) {
             int& value = F<int>(ev, i * G::InputEvent_Size);
             if (value == -1) { value = 1; g_replayInFlight--; }
@@ -730,6 +730,8 @@ struct PartOff {
     void* part = nullptr; uint8_t was = 0;
     PartOff(void* c, bool picking) {
         if (!S.firstPerson || !G::p_GobGetPart || (!S.bodyGob && !picking) || !S.camObj || (char*)c + G::RCam_Object != (char*)S.camObj || !InWorld()) return;
+        // an area change or a scripted camera may have replaced (freed) the behaviour the last Control() ran on
+        if (G::CameraBehavior(c, -1) != S.mainCam) return;
         void* gob = F<void*>(S.mainCam, G::Cam_Target);
         if (!gob || (S.bodyGob && gob != S.bodyGob)) return;
         part = ModelPart(gob, S.bodyGob ? "head_g" : "root");

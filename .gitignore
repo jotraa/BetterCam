@@ -1,4 +1,6 @@
 build/
+build-diamond/
+dist/
 *.log
 *.o
 *.dll

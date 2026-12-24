@@ -78,13 +78,20 @@ static bool JumpsInto(HMODULE self, const void* p) {
         auto b = (const BYTE*)p;
         if (!Readable(b, 12)) return false;
         const void* const* slot = nullptr;
+#ifdef _WIN64
         if (b[0] == 0xFF && b[1] == 0x25) slot = (const void* const*)(b + 6 + *(const int32_t*)(b + 2));
         else if (b[0] == 0x48 && b[1] == 0xFF && b[2] == 0x25) slot = (const void* const*)(b + 7 + *(const int32_t*)(b + 3));
-        else if (b[0] == 0xE9) { p = b + 5 + *(const int32_t*)(b + 1); continue; }
-        else if (b[0] == 0xEB) { p = b + 2 + (int8_t)b[1]; continue; }
         else if (b[0] == 0x48 && b[1] == 0xB8 && b[10] == 0xFF && b[11] == 0xE0) { p = *(const void* const*)(b + 2); continue; }
         else if (b[0] == 0x48 && b[1] == 0x8B && b[2] == 0x05 && b[7] == 0xFF && b[8] == 0xE0)
             slot = (const void* const*)(b + 7 + *(const int32_t*)(b + 3));
+#else   // 32-bit: jmp [address] ; mov eax,[address] / mov eax,imm32 / push imm32, then jmp eax / ret
+        if (b[0] == 0xFF && b[1] == 0x25) slot = *(const void* const* const*)(b + 2);
+        else if (b[0] == 0xA1 && b[5] == 0xFF && b[6] == 0xE0) slot = *(const void* const* const*)(b + 1);
+        else if (b[0] == 0xB8 && b[5] == 0xFF && b[6] == 0xE0) { p = *(const void* const*)(b + 1); continue; }
+        else if (b[0] == 0x68 && b[5] == 0xC3) { p = *(const void* const*)(b + 1); continue; }
+#endif
+        else if (b[0] == 0xE9) { p = b + 5 + *(const int32_t*)(b + 1); continue; }
+        else if (b[0] == 0xEB) { p = b + 2 + (int8_t)b[1]; continue; }
         else return false;
         if (!Readable(slot, sizeof *slot)) return false;
         p = *slot;

@@ -99,3 +99,10 @@
 // in UpdateDriveMode: movsd xmm0,[rdi+0x44] (creature orientation), strafe keys 0x1c8 / 0x1cc
 #define PAT_DRIVE_ORIENT  "F2 0F 10 ?? 44"
 #define PAT_DRIVE_STRAFE  "39 ?? C8 01 00 00 ?? ?? 39 ?? CC 01 00 00"
+//   turn keys 0x1c0 / 0x1c4 ; movsd xmm2,[rdi+0x38] ... mov eax,[rdi+0x40] (creature position)
+#define PAT_DRIVE_TURN    "39 ?? C0 01 00 00 ?? ?? 39 ?? C4 01 00 00"
+#define PAT_DRIVE_POS     "F2 0F 10 ?? 38"
+// UpdateDialogCamera: movss xmm,[rdi+0x24c] (the distance it goes back to)
+#define PAT_DLG_SAVED     "F3 0F 10 ?? 4C 02 00 00"
+// the loop over CExoInput::GetEvents' result: r8d = [rdi] (value) ; call OnInput ; inc esi ; lea rdi,[rdi+0x28] (event size)
+#define PAT_EVENT_LOOP    "44 8B 07 8B 50 10 48 8B CB E8 ?? ?? ?? ?? 44 8B F0 FF C6 48 8D 7F 28"

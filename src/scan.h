@@ -4,6 +4,7 @@
 #include <cstddef>
 
 namespace Scan {
+void UseModule(void* exe);                     // look in this mapped exe instead of the running one (offline check)
 bool Init();                                   // finds nwmain.exe's .text
 // all matches of a "48 8B ?? ..." pattern in [lo, hi) (clamped to .text); returns the match count
 int Find(const char* pat, uintptr_t lo, uintptr_t hi, uintptr_t* first);

@@ -3,6 +3,7 @@
 #include "scan.h"
 #include "log.h"
 #include <windows.h>
+#include <cmath>
 #include <cstring>
 
 namespace G {
@@ -18,12 +19,14 @@ void* p_HandleRMouseDown = nullptr;
 void* p_GetEvents = nullptr;
 void* p_GobRender = nullptr;
 bool ZoomKnown = false;
+bool EventSizeKnown = false;
 bool FocusKnown = false;
 void* p_RenderScene = nullptr;
 void* p_HitCheck = nullptr;
 void* p_GobPartPosition = nullptr;
 void* p_GobGetPart = nullptr;
 float (*VectorYaw)(const Vec3*) = nullptr;
+void* (*CameraBehavior)(void*, int) = nullptr;
 void* (*GetPlayerCreature)(void*) = nullptr;
 void (*SendFacing)(void*, const float*) = nullptr;
 size_t vSetOrientation = 0;
@@ -52,7 +55,8 @@ static bool InitHeroTurn() {
     uintptr_t gp = Scan::Rel32(a + PAT_DRIVE_ANCHOR_CALL);
     if (!Scan::InText(gp) || !Has(PAT_APP_GETPLAYER, gp, gp + 5, "GetPlayerCreature")) return false;
     if (!Has(PAT_DRIVE_DIRTY, a, hi, "drive dirty flag") || !Has(PAT_DRIVE_KEYS, a, hi, "drive keys") ||
-        !Has(PAT_DRIVE_STRAFE, a, hi, "drive strafe keys") || !Has(PAT_DRIVE_ORIENT, a, hi, "creature orientation")) return false;
+        !Has(PAT_DRIVE_STRAFE, a, hi, "drive strafe keys") || !Has(PAT_DRIVE_ORIENT, a, hi, "creature orientation") ||
+        !Has(PAT_DRIVE_TURN, a, hi, "drive turn keys") || !Has(PAT_DRIVE_POS, a, hi, "creature position")) return false;
     uintptr_t f = 0, s = 0;
     if (!Scan::Find(PAT_DRIVE_FACING, a, hi, &f)) { Log("pattern not found: facing call"); return false; }
     uintptr_t sf = Scan::Rel32(f + PAT_DRIVE_FACING_CALL);
@@ -103,7 +107,8 @@ static bool InitDialogZoom() {
     int n = Scan::FindAll(PAT_DLG_CALL, &c);
     if (n != 1) { Log("dialogue camera pattern: %d matches (want 1)", n); return false; }
     uintptr_t f = Scan::Rel32(c);
-    if (!Scan::InText(f) || !Has(PAT_DLG_BODY, f, f + 0x80, "dialogue camera state")) return false;
+    if (!Scan::InText(f) || !Has(PAT_DLG_BODY, f, f + 0x80, "dialogue camera state") ||
+        !Has(PAT_DLG_SAVED, f, f + DLG_SEARCH_RANGE, "dialogue camera saved distance")) return false;
     if (!Scan::Find(PAT_DLG_ZOOM, f, f + DLG_SEARCH_RANGE, &z)) { Log("pattern not found: dialogue zoom step"); return false; }
     uintptr_t zt = Scan::Rel32(z + PAT_DLG_ZOOM_CALL);
     if (!Scan::InText(zt) || !Scan::Find(PAT_DLG_MODE, zt, zt + 0xC0, &m)) { Log("pattern not found: dialogue zoom camera mode"); return false; }
@@ -127,7 +132,8 @@ bool Init() {
     p_HandleLMouseDown = Scan::Export("?HandleLMouseDown@CGuiMan@@QEAAHH@Z");
     p_HandleRMouseDown = Scan::Export("?HandleRMouseDown@CGuiMan@@QEAAHXZ");
     p_GetEvents = Scan::Export("?GetEvents@CExoInput@@QEAAPEAUCExoInputEvent@@AEAHHH@Z");
-    VectorYaw = (float (*)(const Vec3*))Scan::Export("?Yaw@@YAMAEBVVector@@@Z");   // optional
+    VectorYaw = (float (*)(const Vec3*))Scan::Export("?Yaw@@YAMAEBVVector@@@Z");
+    if (!VectorYaw) VectorYaw = [](const Vec3* v) { return atan2f(-v->x, v->y) * 57.29578f; };   // the same thing
     p_GobRender = Scan::Export("?Render@Gob@@UEAAX_N@Z");                        // optional (first person)
     struct { const void* p; const char* n; } need[] = {
         {(void*)SDL_SetRelativeMouseMode, "SDL_SetRelativeMouseMode"}, {(void*)SDL_WarpMouseInWindow, "SDL_WarpMouseInWindow"},
@@ -140,6 +146,8 @@ bool Init() {
     for (auto& e : need) if (!e.p) { Log("missing: %s", e.n); ok = false; }
     if (!ok) return false;
 
+    EventSizeKnown = Has(PAT_EVENT_LOOP, Scan::TextLo(), Scan::TextHi(), "input event size");
+    if (!EventSizeKnown) Log("a click right after another one may count as a double-click in this build");
     // the camera fields the mod writes must still be where this build keeps them
     uintptr_t c = (uintptr_t)p_CameraFollowControl, ch = c + CAM_SEARCH_RANGE;
     if (!Has(PAT_CAM_YAW_ADD, c, ch, "camera yaw") || !Has(PAT_CAM_PITCH_ADD, c, ch, "camera pitch") ||
@@ -160,6 +168,8 @@ bool Init() {
         Has(PAT_CAM_FOCUS_X, c, ch, "camera focus x") && Has(PAT_CAM_FOCUS_Y, c, ch, "camera focus y") &&
         Has(PAT_CAM_FOLLOW, c, ch, "camera follow rate"))
         p_GobGetPart = Scan::Export("?GetPart@Gob@@UEAAPEAVCAurPart@@PEBD@Z");
+    CameraBehavior = (void* (*)(void*, int))Scan::Export("?GetBehavior@Camera@@UEAAPEAVCAurBehavior@@H@Z");
+    if (!CameraBehavior) p_GobGetPart = nullptr;
     if (!p_GobGetPart) Log("FirstPersonBody is not available in this build");
     if (!ZoomKnown) Log("first person is not available in this build");
     if (!InitHeroTurn()) Log("hero turning with the right button is not available in this build (camera still works)");

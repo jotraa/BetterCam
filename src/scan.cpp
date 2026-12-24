@@ -6,11 +6,13 @@ namespace Scan {
 static uintptr_t g_lo = 0, g_hi = 0;
 static HMODULE g_exe = nullptr;
 
+void UseModule(void* exe) { g_exe = (HMODULE)exe; }
+
 bool Init() {
-    g_exe = GetModuleHandleA(nullptr);
+    if (!g_exe) g_exe = GetModuleHandleA(nullptr);
     if (!g_exe) return false;
     auto* dos = (IMAGE_DOS_HEADER*)g_exe;
-    auto* nt = (IMAGE_NT_HEADERS64*)((char*)g_exe + dos->e_lfanew);
+    auto* nt = (IMAGE_NT_HEADERS*)((char*)g_exe + dos->e_lfanew);
     auto* sec = IMAGE_FIRST_SECTION(nt);
     for (int i = 0; i < nt->FileHeader.NumberOfSections; i++, sec++) {
         if (!memcmp(sec->Name, ".text", 6)) {

@@ -80,7 +80,8 @@ def main():
                  '?g_pAppManager@@3PEAVCAppManager@@EA', '?Yaw@@YAMAEBVVector@@@Z', '?Render@Gob@@UEAAX_N@Z',
                  '?RenderScene@Camera@@UEAAXXZ', '?HitCheck@Camera@@UEAAHHHPEAVVector@@PEAVCHitInfo@@@Z',
                  '?DoFog@Scene@@UEAAXXZ', '?GetPartPosition@Gob@@UEAAHPEBDPEAVVector@@PEAVQuaternion@@@Z',
-                 '?SetSubtreeEnabled@Gob@@UEAA_NPEBDH@Z', '?GetPart@Gob@@UEAAPEAVCAurPart@@PEBD@Z']:
+                 '?SetSubtreeEnabled@Gob@@UEAA_NPEBDH@Z', '?GetPart@Gob@@UEAAPEAVCAurPart@@PEBD@Z',
+                 '?GetBehavior@Camera@@UEAAPEAVCAurBehavior@@H@Z']:
         report(name in exports, 'export %s %s' % (name, hex(base + exports[name]) if name in exports else ''))
     # SDL dynapi stub: rex.W jmp [rip+rel32]
     st = exports.get('SDL_PollEvent', 0)
@@ -98,6 +99,8 @@ def main():
         report(find(img, P['PAT_DRIVE_KEYS'], a, hi), 'drive key states 0x1b4..0x1bc')
         report(find(img, P['PAT_DRIVE_STRAFE'], a, hi), 'drive strafe keys 0x1c8 / 0x1cc')
         report(find(img, P['PAT_DRIVE_ORIENT'], a, hi), 'creature orientation 0x44')
+        report(find(img, P['PAT_DRIVE_TURN'], a, hi), 'drive turn keys 0x1c0 / 0x1c4')
+        report(find(img, P['PAT_DRIVE_POS'], a, hi), 'creature position 0x38')
         f = find(img, P['PAT_DRIVE_FACING'], a, hi)
         report(f, 'facing call site')
         if f:
@@ -110,12 +113,14 @@ def main():
         if s:
             print('     SetOrientation slot = %s' % hex(struct.unpack_from('<I', img, s[0] + P['PAT_DRIVE_SETORIENT_SLOT'])[0]))
 
+    report(find(img, P['PAT_EVENT_LOOP'], tlo, thi), 'input event size 0x28')
     m = find(img, P['PAT_DLG_CALL'], tlo, thi)
     report(len(m) == 1, 'dialogue camera call unique (%d matches)' % len(m))
     if len(m) == 1:
         fn = rel32(img, m[0])
         print('     UpdateDialogCamera = %s' % hex(base + fn))
         report(find(img, P['PAT_DLG_BODY'], fn, fn + 0x80), 'dialogue camera state 0x258 / 0x280 / 0x284')
+        report(find(img, P['PAT_DLG_SAVED'], fn, fn + P['DLG_SEARCH_RANGE']), 'dialogue camera saved distance 0x24c')
         z = find(img, P['PAT_DLG_ZOOM'], fn, fn + P['DLG_SEARCH_RANGE'])
         report(z, 'dialogue zoom step')
         if z:
