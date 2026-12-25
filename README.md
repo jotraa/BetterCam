@@ -71,6 +71,9 @@ body (without the head) when you look down. `FogDistance`
 45 m, which is up to the server. For the other limits, empty = the game's own. `[CameraMode]`: `ReplaceDrivingMode=0` makes the mouse camera work in every camera
 mode; `Name` is what the Driving entry is called.
 
+`[Debug]`: `LogFrames=1` writes the frame times and the graphics card to the log, once a second in every camera mode (to find out
+what stutters).
+
 ## Game updates
 
 BetterCamera has no hard-coded addresses. It finds what it needs when the game starts:

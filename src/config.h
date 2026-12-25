@@ -32,6 +32,7 @@ struct Config {
     bool followBehind = false;     // the game's Driving swing: the camera turns to behind the hero (WoW "Always")
     bool logCamera = true;
     bool logDrive = false;         // [Debug] LogDrive: log the movement keys and the strafe decision         // log the camera's own limits once (for tuning the values above)
+    bool logFrames = false;        // [Debug] LogFrames: frame times once a second
     // [CameraMode]
     bool onlyInDrivingMode = true; // the mouse camera is the game's Driving camera mode (renamed below)
     char modeName[64] = "Modern (WoW) Camera";

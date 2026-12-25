@@ -15,48 +15,27 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include "../clock.h"
 #include "../config.h"
+#include "../frametimes.h"
 #include "../log.h"
-#include "../version.h"
+#include "../cameramode.h"
+#include "../hero.h"
+#include "../hook.h"
+#include "../mouselook.h"
 #include "find32.h"
 #include "MinHook.h"
 
-void Proxy_Load();
-void Proxy_LogChain();
-
 namespace {
-struct Vec3 { float x, y, z; };
-template <class T> inline T& F(const void* p, size_t off) { return *(T*)((const char*)p + off); }
-
-// ---------------------------------------------------------------------------------------- the game
-// internal (CClientExoAppInternal)
-constexpr size_t In_PtrX = 0xAC, In_PtrY = 0xB0, In_WalkRepeat = 0xB8, In_Dirty = 0x120, In_Message = 0x16C;
-constexpr size_t In_TurnL = 0x130, In_TurnR = 0x134;
-constexpr size_t In_DriveKeys[] = {0x124, 0x128, 0x12C, 0x138, 0x13C};
-// creature
-constexpr size_t Cre_Pos = 0x2C, Cre_Orient = 0x38, Cre_Want1 = 0x1CC, Cre_Want2 = 0x1D8, Cre_Flags = 0x290, Cre_Ok = 0x378;
-constexpr size_t vCre_SetOrientation = 0x90, vAur_GetPosition = 0x60, vAur_GetPartPosition = 0x90;
-// camera
-constexpr size_t Cam_Object = 0x10, Cam_Target = 0x14, Cam_FocusZ = 0x2C, Cam_Dist = 0x30, Cam_Zoom = 0x34, Cam_Yaw = 0x3C, Cam_YawVel = 0x40;
-constexpr size_t Cam_Pitch = 0x44, Cam_PitchMin = 0x5C, Cam_PitchMax = 0x60, Cam_DistMin = 0x68, Cam_DistMax = 0x6C;
-// conversation camera (client camera object)
-constexpr size_t Dlg_State = 0x118, Dlg_SavedDist = 0x10C, Dlg_UserTurned = 0x140, Dlg_UserZoomed = 0x144;
-constexpr size_t Opt_CameraMode = 0x1D;
+using namespace G;
 
 enum { EV_LEFT = 0, EV_RIGHT = 1, EV_X = 2, EV_Y = 3, EV_FORWARD_WALK = 0x59, EV_FORWARD = 0x5A, EV_BACK = 0x5B };
 constexpr uint32_t kDrivingLabel = 7969, kDrivingActivated = 100928;   // dialog.tlk
 
-void* App() { void* m = *(void**)D::g_AppManager; return m ? *(void**)m : nullptr; }
-void* Internal() { void* a = App(); return a ? F<void*>(a, 4) : nullptr; }
-void* Player() { void* a = App(); return a && D::Player && Internal() ? ((void*(__thiscall*)(void*))D::Player)(a) : nullptr; }
-void* Options() { void* i = Internal(); return i ? *(void**)i : nullptr; }
-HWND Window() { return *(HWND*)D::g_Window; }
-bool SoftPointer() { void* e = *(void**)D::g_ExoInput; return e && F<void*>(e, 4) && ((char(__thiscall*)(void*))D::SoftPointer)(e) == 1; }
-
 // ---------------------------------------------------------------------------------------- state
 enum { BL = 0, BR = 1 };
 struct Button { bool held = false, pending = false, dragging = false, replay = false; int value = 0, x = 0, y = 0; };
-struct State {
+struct State : HeroState {
     Button b[2];
     bool look = false, soft = false; int restoreX = 0, restoreY = 0; POINT mid = {0, 0};
     float yawAcc = 0, pitchAcc = 0;
@@ -64,9 +43,6 @@ struct State {
     float zoomPending = 0, zoomStep = 0; double zoomTime = 0;
     void* dialogCam = nullptr; double dialogTime = -10; bool dialogLogged = false;
     void* mainCam = nullptr;
-    float fwdX = 0, fwdY = 1; double fwdTime = -10;
-    float sentX = 0, sentY = 0; double lastSend = -10, lastDirty = -10; bool unsent = false;
-    float heroYaw = NAN;
     bool runActive = false, realRun = false, autoRun = false;
     int modeSeen = -1;
     // the distance the player chose, and what the last frame wrote and measured (looking up brings the camera closer)
@@ -81,13 +57,6 @@ struct State {
     float yawToHeading = 0; bool yawKnown = false;    // the camera yaw -> the heading it looks along
 } S;
 
-double Now() {
-    static LARGE_INTEGER f = {}, t0 = {};
-    if (!f.QuadPart) { QueryPerformanceFrequency(&f); QueryPerformanceCounter(&t0); }
-    LARGE_INTEGER t; QueryPerformanceCounter(&t);
-    return double(t.QuadPart - t0.QuadPart) / double(f.QuadPart);
-}
-
 void(__thiscall* o_Frame)(void*) = nullptr;
 int(__thiscall* o_OnInput)(void*, int, int, int) = nullptr;
 int(__thiscall* o_LDown)(void*, int) = nullptr;
@@ -100,49 +69,8 @@ int(__thiscall* o_GobHitCheck)(void*, int, int, int, int, int, int, int, int) = 
 int(__thiscall* o_TlkFetch)(void*, uint32_t, void*, int) = nullptr;
 
 bool InWorld() { return Now() - S.lastControl < 0.5; }
-bool Active() {
-    void* o = Options();
-    if (!o) return false;
-    int mode = F<uint8_t>(o, Opt_CameraMode);
-    if (mode != S.modeSeen) { S.modeSeen = mode; Log("the game's camera mode is %d (2 = Driving)", mode); }
-    return !g_cfg.onlyInDrivingMode || mode == 2;
-}
+bool Active() { return CameraMode_Active(); }
 bool Focused() { return GetForegroundWindow() == Window(); }
-
-// ---------------------------------------------------------------------------------------- hero
-bool Driving(void* in) {
-    for (size_t o : In_DriveKeys) if (F<int>(in, o)) return true;
-    return false;
-}
-
-void TurnHero(bool force) {
-    if (!g_cfg.rightTurnsHero) return;
-    double now = Now();
-    if (now - S.fwdTime > 0.25) return;
-    void* in = Internal(); void* cre = Player();
-    if (!in || !cre || !(F<uint8_t>(cre, Cre_Flags) & 2) || !F<int>(cre, Cre_Ok)) return;
-    Vec3 d = {S.fwdX, S.fwdY, 0.0f};
-    const float cos1 = 0.99999f;
-    Vec3 cur = F<Vec3>(cre, Cre_Orient);
-    float l = sqrtf(cur.x * cur.x + cur.y * cur.y);
-    if (force || l < 0.01f || (cur.x * d.x + cur.y * d.y) / l < cos1)   // the Vector goes by value: three floats
-        ((void(__thiscall*)(void*, float, float, float))(*(void***)cre)[vCre_SetOrientation / 4])(cre, d.x, d.y, d.z);
-    F<Vec3>(cre, Cre_Want1) = d;
-    F<Vec3>(cre, Cre_Want2) = d;
-    if (!force && S.sentX * d.x + S.sentY * d.y > cos1) { S.unsent = false; return; }
-    if (Driving(in)) {   // walking with the keys: the drive update sends the orientation; ask it to send soon
-        if (!force && now - S.lastDirty < 0.05) { S.unsent = true; return; }
-        F<int>(in, In_Dirty) = 1;
-        S.lastDirty = now;
-    } else {             // standing: the facing message, as the turn keys send it
-        if (!force && now - S.lastSend < 0.1) { S.unsent = true; return; }
-        void* msg = F<void*>(in, In_Message);
-        if (!msg) return;
-        ((int(__thiscall*)(void*, const float*))D::SendFacing)(msg, &d.x);
-        S.lastSend = now;
-    }
-    S.sentX = d.x; S.sentY = d.y; S.unsent = false;
-}
 
 // ---------------------------------------------------------------------------------------- look
 void StartLook(int i) {
@@ -206,7 +134,7 @@ void LetGo(void* in, const char* why) {   // left the window, the world or the m
 }
 
 // ---------------------------------------------------------------------------------------- hooks
-void __fastcall hk_Frame(void* in, void*) {
+void FrameStart(void* in) {
     Log_Tick();
     bool ok = Active() && InWorld() && Focused();
     if (!Focused()) S.realRun = false;   // the key's release may never arrive while the window is away
@@ -227,7 +155,11 @@ void __fastcall hk_Frame(void* in, void*) {
         b.held = down;
     }
     UpdateRun(in);
-    if (S.b[BR].dragging || S.unsent) TurnHero(false);
+    if (S.b[BR].dragging || S.unsent) TurnHero(S, false);
+}
+void __fastcall hk_Frame(void* in, void*) {
+    Frames::Tick(InWorld(), Active(), S.look, S.firstPerson);
+    { Frames::ModTime t; FrameStart(in); }
     o_Frame(in);
 }
 
@@ -256,7 +188,7 @@ int __fastcall hk_OnInput(void* in, void*, int ev, int value, int moved) {
         b.held = false;
         if (b.dragging) {
             b.dragging = false;
-            if (i == BR) TurnHero(true);
+            if (i == BR) TurnHero(S, true);
             if (!o.dragging) EndLook(true);
         } else if (b.pending) {                       // a click after all: the press, then this release
             b.pending = false; b.replay = true;
@@ -307,22 +239,6 @@ int __fastcall hk_Dialog(void* cc, void*, float dt) {
     return r;
 }
 
-// the keyboard turn keys turn the camera together with the hero (as in WoW)
-void FollowTurnKeys(void* cam) {
-    void* in = Internal(); void* cre = Player();
-    if (!in || !cre) { S.heroYaw = NAN; return; }
-    Vec3 o = F<Vec3>(cre, Cre_Orient);
-    if (o.x * o.x + o.y * o.y < 1e-4f) { S.heroYaw = NAN; return; }
-    float yaw = atan2f(-o.x, o.y) * 57.29578f;
-    if ((F<int>(in, In_TurnL) || F<int>(in, In_TurnR)) && !S.look && !std::isnan(S.heroYaw)) {
-        float d = yaw - S.heroYaw;
-        while (d > 180) d -= 360;
-        while (d < -180) d += 360;
-        if (fabsf(d) < 45) F<float>(cam, Cam_Yaw) += d;
-    }
-    S.heroYaw = yaw;
-}
-
 // ---------------------------------------------------------------------------------------- first person
 constexpr float kFirstPersonDist = 0.05f;   // the camera's distance (0 would have no "behind")
 
@@ -355,6 +271,7 @@ bool Hidden(void* gob) {
 }
 void __fastcall hk_GobRender(void* gob, void*, int b) {
     if (Hidden(gob)) { S.hideHits++; return; }
+    Frames::ModelDrawn();
     o_GobRender(gob, b);
 }
 // the camera is inside the hidden hero: clicks go through
@@ -411,15 +328,16 @@ float __fastcall hk_ModeUpdate(void* cc, void*, float dt, float zoom) {   // zoo
 
 void LogCamera(const char* what, void* cam) {
     Log("camera %p (%s): yaw %.1f pitch %.1f distance %.2f | pitch %.1f-%.1f distance %.2f-%.2f", cam, what, F<float>(cam, Cam_Yaw),
-        F<float>(cam, Cam_Pitch), F<float>(cam, Cam_Dist), F<float>(cam, Cam_PitchMin), F<float>(cam, Cam_PitchMax),
+        F<float>(cam, Cam_Pitch), F<float>(cam, Cam_Distance), F<float>(cam, Cam_PitchMin), F<float>(cam, Cam_PitchMax),
         F<float>(cam, Cam_DistMin), F<float>(cam, Cam_DistMax));
 }
 
-int __fastcall hk_Control(void* cam, void*, float dt) {
+int GameControl(void* cam, float dt) { Frames::GameTime t; return o_Control(cam, dt); }
+int CameraUpdate(void* cam, float dt) {
     void* dlg = S.dialogCam;
     S.dialogCam = nullptr;
     void* target = F<void*>(cam, Cam_Target); void* obj = F<void*>(cam, Cam_Object);
-    if (!target || !obj) return o_Control(cam, dt);
+    if (!target || !obj) return GameControl(cam, dt);
     S.lastControl = Now();
     if (cam != S.mainCam) {
         S.mainCam = cam; S.zoomPending = 0; dlg = nullptr; S.wroteDist = 0; S.camValid = false; S.wheelIn = false;
@@ -427,12 +345,12 @@ int __fastcall hk_Control(void* cam, void*, float dt) {
         if (g_cfg.logCamera) LogCamera("new", cam);
     }
     if (Now() - S.dialogTime > 0.25) dlg = nullptr;
-    float& dist = F<float>(cam, Cam_Dist);
+    float& dist = F<float>(cam, Cam_Distance);
     if (!Active()) {
         S.yawAcc = S.pitchAcc = S.zoomPending = 0; S.heroYaw = NAN;
         if (S.firstPerson) { SetFirstPerson(false, "camera mode changed"); dist = MinDist(cam); }
         S.wroteDist = 0; S.camValid = false; S.wheelIn = false;
-        return o_Control(cam, dt);
+        return GameControl(cam, dt);
     }
     if (!std::isnan(g_cfg.minPitch)) F<float>(cam, Cam_PitchMin) = g_cfg.minPitch;
     if (!std::isnan(g_cfg.maxPitch)) F<float>(cam, Cam_PitchMax) = g_cfg.maxPitch;
@@ -444,9 +362,8 @@ int __fastcall hk_Control(void* cam, void*, float dt) {
     // in first person the view turns with the turn keys and never swings by itself (hk_ModeUpdate skips that part)
     bool follow = g_cfg.followBehind && !S.firstPerson;
     if (S.look || (!follow && !dlgTurn)) F<float>(cam, Cam_YawVel) = 0;
-    if (!follow) FollowTurnKeys(cam);
-    F<float>(cam, Cam_Yaw) += S.yawAcc;
-    F<float>(cam, Cam_Pitch) += S.pitchAcc;
+    if (!follow) FollowTurnKeys(S, cam, S.look);
+    TurnCamera(cam, S.yawAcc, S.pitchAcc);
     S.yawAcc = S.pitchAcc = 0;
     // First person: a fresh notch of the wheel at the closest distance goes in, any notch out leaves it. The
     // conversation zoom only goes there when that is where the conversation started.
@@ -499,7 +416,7 @@ int __fastcall hk_Control(void* cam, void*, float dt) {
         UpdateEyes(target, ((GetPos)(*(void***)target)[vAur_GetPosition / 4])(target, &tp)->z);
         if (!std::isnan(S.eyeZ)) F<float>(cam, Cam_FocusZ) = S.eyeZ + g_cfg.fpEyeOffset;
     }
-    int r = o_Control(cam, dt);
+    int r = GameControl(cam, dt);
     F<float>(cam, Cam_DistMin) = gameMin;
     F<float>(cam, Cam_FocusZ) = focusZ;
     if (!S.firstPerson && fabsf(dist - use) > 1e-4f) {   // the wheel zoomed: scale what the player wants
@@ -537,6 +454,13 @@ int __fastcall hk_Control(void* cam, void*, float dt) {
     return r;
 }
 
+int __fastcall hk_Control(void* cam, void*, float dt) {
+    Frames::ModTime t;
+    int r = CameraUpdate(cam, dt);
+    Frames::CameraUpdated(F<float>(cam, Cam_Pitch), F<float>(cam, Cam_Distance));
+    return r;
+}
+
 // menu text: "Driving Camera Mode" gets the mod's name. The result starts with a CExoString.
 int __fastcall hk_TlkFetch(void* tlk, void*, uint32_t ref, void* res, int gender) {
     int r = o_TlkFetch(tlk, ref, res, gender);
@@ -551,30 +475,20 @@ int __fastcall hk_TlkFetch(void* tlk, void*, uint32_t ref, void* res, int gender
     return r;
 }
 
-// ---------------------------------------------------------------------------------------- start
-bool Hook(uintptr_t at, void* detour, void* orig, const char* name) {
-    MH_STATUS s = MH_CreateHook((void*)at, detour, (void**)orig);
-    if (s == MH_OK) s = MH_EnableHook((void*)at);
-    Log("%s %s at %08x", s == MH_OK ? "hooked" : "could not hook", name, (unsigned)at);
-    return s == MH_OK;
+}  // namespace
+
+bool CameraMode_Active() {
+    void* o = Options();
+    if (!o) return false;
+    int mode = F<uint8_t>(o, Opt_CameraMode);
+    if (mode != S.modeSeen) { S.modeSeen = mode; Log("the game's camera mode is %d (2 = Driving)", mode); }
+    return !g_cfg.onlyInDrivingMode || mode == 2;
 }
 
-void Init() {
-    char exe[MAX_PATH], path[MAX_PATH + 32];
-    GetModuleFileNameA(nullptr, exe, MAX_PATH);
-    char* base = strrchr(exe, '\\');
-    if (!base || lstrcmpiA(base + 1, "nwmain.exe") != 0) return;
-    *base = 0;
-    snprintf(path, sizeof path, "%s\\BetterCamera.log", exe);
-    Log_Init(path);
-    Log("BetterCamera " BC_VERSION_STR " for Diamond (built " __DATE__ " " __TIME__ ") in %s", exe);
-    snprintf(path, sizeof path, "%s\\BetterCamera.ini", exe);
-    Config_Load(path);
-    Proxy_LogChain();
-    if (!g_cfg.enabled) { Log("disabled in BetterCamera.ini"); return; }
+// ---------------------------------------------------------------------------------------- start (from src/main.cpp)
+bool MouseLook_Install() {
     for (int k = 0; k < g_cfg.autoRunCount; k++)
         if (!BindVk(g_cfg.autoRun[k])) Log("AutoRun: entry %d is a key this version cannot use (see BetterCamera.ini)", k + 1);
-    if (!D::Find()) { Log("this game build is not supported - BetterCamera does nothing"); return; }
     if (MH_Initialize() != MH_OK ||
         !Hook(D::Control, (void*)hk_Control, &o_Control, "camera update") ||
         !Hook(D::OnInput, (void*)hk_OnInput, &o_OnInput, "input events") ||
@@ -582,27 +496,16 @@ void Init() {
         !Hook(D::RDown, (void*)hk_RDown, &o_RDown, "interface right press") ||
         !Hook(D::Frame, (void*)hk_Frame, &o_Frame, "frame")) {
         MH_DisableHook(MH_ALL_HOOKS);
-        Log("hooks failed - BetterCamera does nothing");
-        return;
+        return false;
     }
     if (D::Dialog) Hook(D::Dialog, (void*)hk_Dialog, &o_Dialog, "conversation camera");
     if (D::ModeUpdate && !Hook(D::ModeUpdate, (void*)hk_ModeUpdate, &o_ModeUpdate, "camera mode update")) o_ModeUpdate = nullptr;
     if (D::GobRender && o_ModeUpdate && g_cfg.firstPerson && Hook(D::GobHitCheck, (void*)hk_GobHitCheck, &o_GobHitCheck, "model under the pointer"))
         if (!Hook(D::GobRender, (void*)hk_GobRender, &o_GobRender, "model drawing")) o_GobRender = nullptr;
-    if (D::TlkFetch && g_cfg.onlyInDrivingMode) Hook(D::TlkFetch, (void*)hk_TlkFetch, &o_TlkFetch, "menu text");
-    Log("ready");
+    return true;
 }
-}  // namespace
 
-BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID) {
-    if (reason == DLL_PROCESS_ATTACH) {
-        DisableThreadLibraryCalls(h);
-        char name[64];
-        snprintf(name, sizeof name, "Local\\BetterCamera-%lu", GetCurrentProcessId());
-        CreateMutexA(nullptr, FALSE, name);   // only the first copy in a process is active (see src/main.cpp)
-        bool first = GetLastError() != ERROR_ALREADY_EXISTS;
-        Proxy_Load();
-        if (first) Init();
-    }
-    return TRUE;
+bool CameraMode_Init() {
+    if (D::TlkFetch && g_cfg.onlyInDrivingMode) return Hook(D::TlkFetch, (void*)hk_TlkFetch, &o_TlkFetch, "menu text");
+    return true;
 }

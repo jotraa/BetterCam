@@ -1,11 +1,12 @@
-// BetterCamera - WoW style mouse camera for Neverwinter Nights: Enhanced Edition
+// BetterCamera - WoW style mouse camera for Neverwinter Nights: Enhanced Edition and Diamond Edition.
+// Start-up of both; what differs is behind G::Init, MouseLook_Install and CameraMode_Init.
 // Loaded as winmm.dll next to nwmain.exe (forwards everything to the system winmm.dll, or through
 // another mod's winmm.dll with [Chain] in BetterCamera.ini - see src/proxy.cpp).
 #include <windows.h>
 #include <cstdio>
 #include <cstring>
 #include "config.h"
-#include "game.h"
+#include "edition.h"
 #include "log.h"
 #include "mouselook.h"
 #include "cameramode.h"
@@ -26,7 +27,7 @@ static void Init() {
     char path[MAX_PATH];
     snprintf(path, sizeof path, "%s\\BetterCamera.log", dir);
     Log_Init(path);
-    Log("BetterCamera " BC_VERSION_STR " (built " __DATE__ " " __TIME__ ") in %s", exe);
+    Log("BetterCamera " BC_VERSION_STR " for %s (built " __DATE__ " " __TIME__ ") in %s", G::kEdition, exe);
     snprintf(path, sizeof path, "%s\\BetterCamera.ini", dir);
     Config_Load(path);
     Proxy_LogChain();

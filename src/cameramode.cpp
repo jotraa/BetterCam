@@ -1,4 +1,5 @@
 #include "cameramode.h"
+#include "clock.h"
 #include "config.h"
 #include "log.h"
 #include "scan.h"
@@ -29,12 +30,6 @@ void (*o_TlkClearOverrides)(void*) = nullptr;
 
 bool g_active = false;
 double g_nextPoll = 0;
-LARGE_INTEGER g_freq = {};
-
-double Now() {
-    LARGE_INTEGER t; QueryPerformanceCounter(&t);
-    return double(t.QuadPart) / double(g_freq.QuadPart);
-}
 
 void ApplyLabel(void* tlk) {
     if (!tlk || !Tlk_SetOverride || !g_cfg.modeName[0]) return;
@@ -57,7 +52,6 @@ bool Hook(const char* exportName, void* detour, void** orig) {
 }  // namespace
 
 bool CameraMode_Init() {
-    QueryPerformanceFrequency(&g_freq);
     if (!g_cfg.onlyInDrivingMode) { Log("camera mode: the mouse camera works in every camera mode"); g_active = true; return true; }
     g_pExoBase = (void**)Scan::Export("?g_pExoBase@@3PEAVCExoBase@@EA");
     g_pTlkTable = (void**)Scan::Export("?g_pTlkTable@@3PEAVCTlkTable@@EA");

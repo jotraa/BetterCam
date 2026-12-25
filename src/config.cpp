@@ -126,6 +126,7 @@ void Config_Load(const char* ini) {
     c.followBehind = geti("Camera", "FollowBehind", 0, ini) != 0;
     c.logCamera = geti("Camera", "LogLimits", 1, ini) != 0;
     c.logDrive = geti("Debug", "LogDrive", 0, ini) != 0;
+    c.logFrames = geti("Debug", "LogFrames", 0, ini) != 0;
     c.onlyInDrivingMode = geti("CameraMode", "ReplaceDrivingMode", 1, ini) != 0;
     GetPrivateProfileStringA("CameraMode", "Name", "Modern (WoW) Camera", c.modeName, sizeof c.modeName, ini);
     Log("config: enabled=%d sens=%.3f pitchSens=%.3f invert=%d/%d drag=%d turnHero=%d leftOrbit=%d bothRun=%d forward=%s autoRun=%s",

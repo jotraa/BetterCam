@@ -35,12 +35,12 @@ build/winmm.dll: $(OBJ) src/winmm.def
 MINGW32?=/c/MinGW/bin/
 D=build-diamond
 FLAGS32=-O2 -mstackrealign -D_WIN32_WINNT=0x0601 -DWINVER=0x0601 -DGetTickCount64=GetTickCount -I$(MH)/include -Isrc
-OBJ32=$(D)/config.o $(D)/log.o $(D)/proxy.o $(D)/diamond.o $(D)/find32.o $(D)/scan.o $(D)/mh_buffer.o $(D)/mh_hook.o $(D)/mh_trampoline.o $(D)/mh_hde32.o $(D)/winmm_proxy32.o $(D)/version_res.o
+OBJ32=$(D)/main.o $(D)/config.o $(D)/log.o $(D)/frametimes.o $(D)/hook.o $(D)/hero.o $(D)/proxy.o $(D)/diamond.o $(D)/game32.o $(D)/find32.o $(D)/scan.o $(D)/mh_buffer.o $(D)/mh_hook.o $(D)/mh_trampoline.o $(D)/mh_hde32.o $(D)/winmm_proxy32.o $(D)/version_res.o
 CXX32=$(MINGW32)g++ $(FLAGS32) -std=gnu++17 -fno-exceptions -fno-rtti -Wall -Wno-unused-function
 diamond: $(D)/winmm.dll
 # also rebuilt when the flags or MinHook change, so no `make clean` is needed (it only removes build/)
 $(OBJ32) $(D)/check.o: Makefile $(wildcard $(MH)/include/*.h $(MH)/src/*.h $(MH)/src/hde/*.h)
-$(D)/%.o: src/%.cpp src/*.h
+$(D)/%.o: src/%.cpp src/*.h src/diamond/*.h
 	@mkdir -p $(D)
 	$(CXX32) -c $< -o $@
 $(D)/%.o: src/diamond/%.cpp src/*.h src/diamond/*.h

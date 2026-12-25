@@ -190,4 +190,8 @@ void* Player() {
     if (!a || !GetPlayerCreature) return nullptr;
     return GetPlayerCreature(a);
 }
+void SetOrientation(void* cre, Vec3 dir) {
+    ((void (*)(void*, Vec3*))(*(void***)cre)[vSetOrientation / 8])(cre, &dir);
+}
+void TurnCamera(void* cam, float yaw, float pitch) { F<float>(cam, Cam_YawAdd) += yaw; F<float>(cam, Cam_PitchAdd) += pitch; }
 }

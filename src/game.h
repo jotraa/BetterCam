@@ -2,13 +2,11 @@
 #pragma once
 #include <cstdint>
 #include <cstddef>
+#include "memory.h"
 #include "sdl2.h"
 
-struct Vec3 { float x, y, z; };
-
-template <class T> inline T& F(const void* p, size_t off) { return *(T*)((const char*)p + off); }
-
 namespace G {
+constexpr const char* kEdition = "Enhanced Edition";
 // SDL2 (exported dynapi stubs; callable directly)
 extern int (*SDL_SetRelativeMouseMode)(int);
 extern void (*SDL_WarpMouseInWindow)(SDL_Window*, int, int);
@@ -81,4 +79,6 @@ bool Init();   // false: the camera part cannot work (logged)
 void* App();
 void* Internal();
 void* Player();
+void SetOrientation(void* creature, Vec3 dir);
+void TurnCamera(void* camera, float yaw, float pitch);   // degrees, added at the camera's next update
 }

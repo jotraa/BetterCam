@@ -29,8 +29,12 @@
 //    while walking, through the keyboard-drive update (orientation + "send now").
 #include "mouselook.h"
 #include "cameramode.h"
+#include "clock.h"
 #include "config.h"
+#include "frametimes.h"
 #include "game.h"
+#include "hero.h"
+#include "hook.h"
 #include "log.h"
 #include "scan.h"
 #include "MinHook.h"
@@ -40,13 +44,6 @@
 #include <cstring>
 
 namespace {
-
-double Now() {
-    static LARGE_INTEGER f = {}, t0 = {};
-    if (!f.QuadPart) { QueryPerformanceFrequency(&f); QueryPerformanceCounter(&t0); }
-    LARGE_INTEGER t; QueryPerformanceCounter(&t);
-    return double(t.QuadPart - t0.QuadPart) / double(f.QuadPart);
-}
 
 enum { BL = 0, BR = 1 };
 
@@ -60,17 +57,16 @@ struct Button {
     int x = 0, y = 0;       // where it went down
 };
 
-struct State {
+struct State : HeroState {
     Button b[2];
     bool look = false;          // relative mode on
     int restoreX = 0, restoreY = 0;
     uint32_t window = 0;        // SDL window id from the last mouse event
     uint32_t timestamp = 0;
     float yawAcc = 0, pitchAcc = 0;
-    float heroYaw = NAN;
     // looking up (pitch past 90): the zoom the player chose, and what the last frame measured
     float wantDist = 0, wroteDist = 0, gameDistMin = NAN;
-    float camDzPerDist = 0, camTargetZ = 0, groundZ = 0; bool camValid = false;        // the hero's yaw at the last camera update (FollowBehind=0)
+    float camDzPerDist = 0, camTargetZ = 0, groundZ = 0; bool camValid = false;
     double lastControl = -10;   // last camera update (= we are in the game world)
     // first person: the camera at the hero's head, the hero's model (the camera target) not drawn
     bool firstPerson = false;
@@ -87,14 +83,11 @@ struct State {
     float viewDist = 0;                     // the camera distance in any camera mode (for the fog)
     void* camObj = nullptr;                 // the game camera (its CAurObject)
     float yawToHeading = 0; bool yawKnown = false;   // the camera yaw -> the heading it looks along
-    float fwdX = 0, fwdY = 1; double fwdTime = -10;
     // forward key
     bool runActive = false, realRunHeld = false;
     bool autoRun = false, backWasHeld = false;       // autorun toggled on (AutoRunButton): runs until toggled off, forward / back or leaving the world
     // hero turning
-    float sentX = 0, sentY = 0; double lastSend = -10, lastDirty = -10; bool unsent = false;
     void* mainCam = nullptr;
-    int strafeRun = 0;          // -1 / +1: a lone strafe key runs that way (hero faces it), 0 = off
     double strafeTime = -10;    // last drive update that strafe-ran
     // the hero's heading: what "forward" means for the keys. Only the right button (camera) and the keyboard
     // turn keys change it (and moving by clicking), never the sideways turns of a strafe
@@ -134,51 +127,6 @@ bool Active() { return g_cfg.enabled && CameraMode_Active(); }   // the Driving 
 int Other(int i) { return i ^ 1; }
 int ButtonIndex(uint8_t sdlButton) {
     return sdlButton == SDL_BUTTON_LEFT ? BL : sdlButton == SDL_BUTTON_RIGHT ? BR : -1;
-}
-
-// ---------------------------------------------------------------------------------------- hero
-bool Driving(void* in) {
-    for (size_t o : G::In_DriveKeys) if (F<int>(in, o)) return true;
-    return false;
-}
-
-void TurnHero(bool force, bool always = false) {
-    if ((!g_cfg.rightTurnsHero && !always) || !G::HeroTurnAvailable()) return;
-    if (S.strafeRun) return;                      // the drive update faces the hero sideways itself
-    double now = Now();
-    if (now - S.fwdTime > 0.25) return;            // no fresh camera direction
-    void* in = G::Internal();
-    void* cre = G::Player();
-    if (!in || !cre) return;
-    if (!(F<uint8_t>(cre, G::Cre_DriveFlags) & 2) || !F<int>(cre, G::Cre_DriveOk)) return;  // not ours to steer now
-    float fx = S.fwdX, fy = S.fwdY;
-    Vec3 dir = {fx, fy, 0.0f};
-    const float cos1 = 0.99999f;   // ~0.25 degree
-    // turn the model right away, every frame: setting only the wanted facing (or doing it a few times a
-    // second) lets the model catch up in steps, which shows as a stutter. Only the network side is throttled.
-    Vec3 cur = F<Vec3>(cre, G::Cre_Orient);
-    float l = sqrtf(cur.x * cur.x + cur.y * cur.y);
-    if (force || l < 0.01f || (cur.x * fx + cur.y * fy) / l < cos1) {
-        typedef void (*SetOrient)(void*, Vec3*);
-        ((SetOrient)((*(void***)cre)[G::vSetOrientation / 8]))(cre, &dir);
-    }
-    F<Vec3>(cre, G::Cre_WantFacing1) = dir;
-    F<Vec3>(cre, G::Cre_WantFacing2) = dir;
-    if (!force && S.sentX * fx + S.sentY * fy > cos1) { S.unsent = false; return; }
-    if (Driving(in)) {
-        // walking with the keys: the drive update sends the creature's orientation; ask it to send soon
-        if (!force && now - S.lastDirty < 0.05) { S.unsent = true; return; }
-        F<int>(in, G::In_DriveDirty) = 1;
-        S.lastDirty = now; S.sentX = fx; S.sentY = fy; S.unsent = false;
-        return;
-    }
-    // standing: the facing message, as the game's turn keys send it (at most 10x a second)
-    if (!force && now - S.lastSend < 0.1) { S.unsent = true; return; }
-    void* msg = F<void*>(in, G::In_Message);
-    if (!msg) return;
-    float v[3] = {fx, fy, 0.0f};
-    G::SendFacing(msg, v);
-    S.lastSend = now; S.sentX = fx; S.sentY = fy; S.unsent = false;
 }
 
 // ---------------------------------------------------------------------------------------- look
@@ -258,7 +206,7 @@ void FrameTick() {
     }
     S.backWasHeld = back;
     UpdateRun();
-    if (S.b[BR].dragging || S.unsent) TurnHero(false);   // unsent: the last turn still has to reach the server
+    if (S.b[BR].dragging || S.unsent) TurnHero(S, false);   // unsent: the last turn still has to reach the server
 }
 
 // true: give the event to the game
@@ -290,7 +238,7 @@ bool Filter(SDL_Event* e) {
         b.held = false;
         if (b.dragging) {
             b.dragging = false;
-            if (i == BR) TurnHero(true);
+            if (i == BR) TurnHero(S, true);
             if (!o.dragging) EndLook();
             UpdateRun();
             return true;                     // the release itself is harmless: nothing was pressed in the world
@@ -410,11 +358,9 @@ void KeepHeading(void* in, void* cre) {
 void FaceBase(void* in, void* cre, bool snap) {
     Vec3 b = {S.baseX, S.baseY, 0.0f};
     if (snap) {
-        typedef void (*SetOrient)(void*, Vec3*);
-        ((SetOrient)((*(void***)cre)[G::vSetOrientation / 8]))(cre, &b);
+        G::SetOrientation(cre, b);
     }
-    F<Vec3>(cre, G::Cre_WantFacing1) = b;
-    F<Vec3>(cre, G::Cre_WantFacing2) = b;
+    WantFacing(cre, b);
     if (Driving(in)) { F<int>(in, G::In_DriveDirty) = 1; return; }   // the drive update sends it
     if (void* msg = F<void*>(in, G::In_Message)) {                     // standing: the facing message
         float v[3] = {b.x, b.y, 0.0f};
@@ -428,7 +374,7 @@ void RestoreFacing(void* in, void* cre) {
     if (!cre) { S.restore = false; return; }
     if (S.b[BR].dragging) {
         if (g_cfg.logDrive) Log("mod: turn back -> camera (right button)");
-        S.restore = false; S.sentX = S.sentY = 0; TurnHero(true, true); return;
+        S.restore = false; S.sentX = S.sentY = 0; TurnHero(S, true, true); return;
     }
     if (S.baseX == 0 && S.baseY == 0) { S.restore = false; return; }
     if (Driving(in)) {                                                      // W / S: go the way the hero faced
@@ -452,8 +398,8 @@ void hk_UpdateDriveMode(void* in) {
     void* cre = nullptr;
     if (g_cfg.smoothStrafe && lone && Active() && InWorld() && Now() - S.fwdTime < 0.5 && G::HeroTurnAvailable())
         cre = G::Player();
-    void* cre0 = G::HeroTurnAvailable() ? G::Player() : nullptr;   // for putting the facing back
-    if (cre0 && (!(F<uint8_t>(cre0, G::Cre_DriveFlags) & 2) || !F<int>(cre0, G::Cre_DriveOk))) cre0 = nullptr;
+    void* cre0 = Hero();   // for putting the facing back
+    if (cre0 && !CanSteer(cre0)) cre0 = nullptr;
     if (cre0 && g_cfg.smoothStrafe && Active()) { UpdateHeading(in, cre0); KeepHeading(in, cre0); }
     if (g_cfg.logDrive && cre0) {
         // after a strafe: where the hero is and faces, every 50 ms for 1.5 s (a step = it moves, a turn = it turns)
@@ -489,7 +435,7 @@ void hk_UpdateDriveMode(void* in) {
             last = st;
         }
     }
-    if (!cre || !(F<uint8_t>(cre, G::Cre_DriveFlags) & 2) || !F<int>(cre, G::Cre_DriveOk)) {
+    if (!cre || !CanSteer(cre)) {
         if (S.strafeRun) {
             // strafe over: face where the camera looks again, or Driving mode swings the camera round
             S.strafeRun = 0;
@@ -519,10 +465,8 @@ void hk_UpdateDriveMode(void* in) {
             S.b[BR].dragging ? "camera" : pending ? "turn back pending" : "heading", dir.x, dir.y);
     bool turn = cl < 0.01f || (cur.x * dir.x + cur.y * dir.y) / cl < 0.9985f;   // ~3 degrees
     if (turn || side != S.strafeRun) {
-        typedef void (*SetOrient)(void*, Vec3*);
-        ((SetOrient)((*(void***)cre)[G::vSetOrientation / 8]))(cre, &dir);
-        F<Vec3>(cre, G::Cre_WantFacing1) = dir;
-        F<Vec3>(cre, G::Cre_WantFacing2) = dir;
+        G::SetOrientation(cre, dir);
+        WantFacing(cre, dir);
         if (side != S.strafeRun || Now() - S.lastDirty > 0.05) { F<int>(in, G::In_DriveDirty) = 1; S.lastDirty = Now(); }
     }
     S.strafeRun = side;
@@ -544,7 +488,8 @@ int hk_PollEvent(SDL_Event* e) {
     if (!g_cfg.enabled) return o_PollEvent(e);
     for (;;) {
         if (!o_PollEvent(e)) {
-            FrameTick();
+            Frames::Tick(InWorld(), Active(), S.look, S.firstPerson);
+            { Frames::ModTime t; FrameTick(); }
             return Pop(e) ? 1 : 0;
         }
         if (Filter(e)) return 1;
@@ -606,28 +551,10 @@ void InstallPollHook() {
     Log("hooked SDL_PollEvent (slot %p, was %p), thread %lu", (void*)slot, cur, GetCurrentThreadId());
 }
 
-// FollowBehind=0: the camera stays where it was put, but the keyboard turn keys turn it together with the
-// hero (as in WoW), by the hero's own turn since the last update
-void FollowTurnKeys(void* cam) {
-    void* in = G::Internal();
-    void* cre = G::HeroTurnAvailable() ? G::Player() : nullptr;
-    if (!G::VectorYaw || !in || !cre) { S.heroYaw = NAN; return; }
-    Vec3 o = F<Vec3>(cre, G::Cre_Orient);
-    if (o.x * o.x + o.y * o.y < 1e-4f) { S.heroYaw = NAN; return; }
-    float yaw = G::VectorYaw(&o);
-    bool turning = (F<int>(in, G::In_TurnL) || F<int>(in, G::In_TurnR)) && !S.look && !S.strafeRun;
-    if (turning && !std::isnan(S.heroYaw)) {
-        float d = yaw - S.heroYaw;
-        while (d > 180) d -= 360;
-        while (d < -180) d += 360;
-        if (fabsf(d) < 45) F<float>(cam, G::Cam_YawAdd) += d;   // a big jump is a teleport or a script, not a key turn
-    }
-    S.heroYaw = yaw;
-}
-
 // the hero's model is not drawn in first person (nor what Gob::Render draws for it: attached items)
 void hk_GobRender(void* gob, bool b) {
     if (gob && gob == S.hideGob) { S.hideHits = S.hideHits + 1; return; }
+    Frames::ModelDrawn();
     o_GobRender(gob, b);
 }
 
@@ -761,13 +688,14 @@ int hk_UpdateDialogCamera(void* cc, float dt) {
     return r;
 }
 
-int hk_Control(void* cam, float dt) {
+int GameControl(void* cam, float dt) { Frames::GameTime t; return o_Control(cam, dt); }
+int CameraUpdate(void* cam, float dt) {
     void* dlg = S.dialogCam;   // set again before the next camera update while a conversation moves the camera
     S.dialogCam = nullptr;
     if (cam != S.mainCam || Now() - S.dialogTime > 0.25) dlg = nullptr;   // from before an area change: may be gone
     void* target = F<void*>(cam, G::Cam_Target);
     void* obj = F<void*>(cam, G::Cam_Object);
-    if (!g_cfg.enabled || !target || !obj) { S.hideGob = nullptr; return o_Control(cam, dt); }
+    if (!g_cfg.enabled || !target || !obj) { S.hideGob = nullptr; return GameControl(cam, dt); }
     if (!g_pollHooked) InstallPollHook();
     S.lastControl = Now();
     S.camObj = obj;
@@ -786,7 +714,7 @@ int hk_Control(void* cam, float dt) {
             if (!std::isnan(S.gameDistMin)) F<float>(cam, G::Cam_DistMin) = S.gameDistMin;
         }
         S.viewDist = F<float>(cam, G::Cam_Distance);
-        return o_Control(cam, dt);
+        return GameControl(cam, dt);
     }
     if (!std::isnan(g_cfg.minPitch)) F<float>(cam, G::Cam_PitchMin) = g_cfg.minPitch;
     if (!std::isnan(g_cfg.maxPitch)) F<float>(cam, G::Cam_PitchMax) = g_cfg.maxPitch;
@@ -802,10 +730,9 @@ int hk_Control(void* cam, float dt) {
     }
     bool dlgTurn = dlg && !F<int>(dlg, G::Dlg_UserTurned);
     if (S.strafeRun || S.look || (!g_cfg.followBehind && !dlgTurn)) F<float>(cam, G::Cam_YawVel) = 0;
-    if (!g_cfg.followBehind) FollowTurnKeys(cam);
+    if (!g_cfg.followBehind) FollowTurnKeys(S, cam, S.look);
     if (S.yawAcc != 0 || S.pitchAcc != 0) {
-        F<float>(cam, G::Cam_YawAdd) += S.yawAcc;
-        F<float>(cam, G::Cam_PitchAdd) += S.pitchAcc;
+        G::TurnCamera(cam, S.yawAcc, S.pitchAcc);
         S.yawAcc = S.pitchAcc = 0;
     }
     // Below the hero's head the camera would go under the ground: bring it in so it stays above the
@@ -887,7 +814,7 @@ int hk_Control(void* cam, float dt) {
         F<float>(cam, G::Cam_FocusY) = S.eyeY + (dir ? S.fwdY * 0.15f : 0);
         F<float>(cam, G::Cam_FollowRate) = 1e6f;
     }
-    int r = o_Control(cam, dt);
+    int r = GameControl(cam, dt);
     if (eyes) F<float>(cam, G::Cam_FocusZ) = focusZ;
     if (body) {
         F<float>(cam, G::Cam_FocusX) = focusX; F<float>(cam, G::Cam_FocusY) = focusY;
@@ -931,7 +858,7 @@ int hk_Control(void* cam, float dt) {
     if (cd > 0.05f) {
         S.camDzPerDist = (c->z - t->z) / cd;
         S.camTargetZ = t->z;
-        void* hero = G::HeroTurnAvailable() ? G::Player() : nullptr;
+        void* hero = Hero();
         S.groundZ = hero ? F<float>(hero, G::Cre_Pos + 8) : t->z - 1.5f;
         S.camValid = true;
         static int logged = 0;
@@ -949,14 +876,13 @@ int hk_Control(void* cam, float dt) {
     return r;
 }
 
-bool Hook(void* target, void* detour, void** orig, const char* name) {
-    if (MH_CreateHook(target, detour, orig) != MH_OK || MH_EnableHook(target) != MH_OK) {
-        Log("hook %s at %p failed", name, target);
-        return false;
-    }
-    Log("hooked %s at %p", name, target);
-    return true;
+int hk_Control(void* cam, float dt) {
+    Frames::ModTime t;
+    int r = CameraUpdate(cam, dt);
+    Frames::CameraUpdated(F<float>(cam, G::Cam_Pitch), F<float>(cam, G::Cam_Distance));
+    return r;
 }
+
 }  // namespace
 
 // UpdateDriveMode is hooked at its one call site, not at its start: NWNPad hooks (and checks the
